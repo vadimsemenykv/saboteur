@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"saboteur/internal/config"
+	"saboteur/internal/control"
+	"saboteur/internal/metrics"
+	"saboteur/internal/proxy"
+	"saboteur/internal/rules"
+	"saboteur/internal/traffic"
+)
+
+func main() {
+	configPath := flag.String("config", os.Getenv("CONFIG_PATH"), "path to YAML config file")
+	flag.Parse()
+
+	// Load config.
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "saboteur: config error: %v\n", err)
+		os.Exit(1)
+	}
+
+	// Set up structured logger.
+	var logLevel slog.Level
+	switch cfg.LogLevel {
+	case "debug":
+		logLevel = slog.LevelDebug
+	case "warn":
+		logLevel = slog.LevelWarn
+	case "error":
+		logLevel = slog.LevelError
+	default:
+		logLevel = slog.LevelInfo
+	}
+	var handler slog.Handler
+	opts := &slog.HandlerOptions{Level: logLevel}
+	if cfg.LogFormat == "text" {
+		handler = slog.NewTextHandler(os.Stdout, opts)
+	} else {
+		handler = slog.NewJSONHandler(os.Stdout, opts)
+	}
+	logger := slog.New(handler)
+	slog.SetDefault(logger)
+
+	// Wire dependencies.
+	store := rules.New()
+	tlog := traffic.New(cfg.TrafficLog.MaxEntries)
+	broadcaster := traffic.NewBroadcaster()
+	met := metrics.New(prometheus.DefaultRegisterer)
+
+	// Load config-file rules.
+	if err := loadConfigRules(cfg, store); err != nil {
+		slog.Error("failed to load config rules", "err", err)
+		os.Exit(1)
+	}
+	met.SetActiveRules(float64(countEnabled(store)))
+
+	// Build servers.
+	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met))
+	proxySrv := &http.Server{
+		Addr:    fmt.Sprintf(":%d", cfg.Proxy.Port),
+		Handler: proxyHandler,
+	}
+
+	controlSrv := control.New(cfg, store, tlog, broadcaster, met)
+
+	// Signal handling.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+
+	// Start proxy server.
+	go func() {
+		slog.Info("proxy listening", "addr", proxySrv.Addr, "upstream", cfg.Proxy.UpstreamURL)
+		if err := proxySrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("proxy server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Start control server.
+	go func() {
+		slog.Info("control listening", "addr", controlSrv.Addr)
+		if err := controlSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("control server error", "err", err)
+		}
+	}()
+
+	// Wait for signals.
+	for sig := range sigCh {
+		switch sig {
+		case syscall.SIGHUP:
+			slog.Info("SIGHUP received — reloading config", "path", *configPath)
+			if *configPath == "" {
+				slog.Warn("no config file path; SIGHUP ignored")
+				continue
+			}
+			newCfg, err := config.Load(*configPath)
+			if err != nil {
+				slog.Error("config reload failed", "err", err)
+				continue
+			}
+			newRules := make([]rules.Rule, 0, len(newCfg.Rules))
+			for _, rc := range newCfg.Rules {
+				newRules = append(newRules, rules.Rule{
+					ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
+					Description: rc.Description, Source: rules.SourceConfig,
+					Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
+				})
+			}
+			store.ReplaceConfigRules(newRules)
+			met.SetActiveRules(float64(countEnabled(store)))
+			slog.Info("config reloaded", "rules", len(newRules))
+
+		default: // SIGTERM or SIGINT
+			slog.Info("shutdown signal received", "signal", sig)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			proxySrv.Shutdown(ctx)   //nolint:errcheck
+			controlSrv.Shutdown(ctx) //nolint:errcheck
+			slog.Info("shutdown complete")
+			return
+		}
+	}
+}
+
+// loadConfigRules converts config.RuleConfig slice to rules.Rule and loads them.
+func loadConfigRules(cfg *config.Config, store *rules.Store) error {
+	rs := make([]rules.Rule, 0, len(cfg.Rules))
+	for _, rc := range cfg.Rules {
+		rs = append(rs, rules.Rule{
+			ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
+			Description: rc.Description, Source: rules.SourceConfig,
+			Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
+		})
+	}
+	store.ReplaceConfigRules(rs)
+	return nil
+}
+
+func countEnabled(store *rules.Store) int {
+	n := 0
+	for _, r := range store.List() {
+		if r.Enabled {
+			n++
+		}
+	}
+	return n
+}
+
+// panicRecovery wraps h to recover from panics, return 502, and log the error.
+func panicRecovery(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.Error("panic in proxy handler", "panic", rec, "path", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				w.Write([]byte(`{"error":"internal proxy error"}`)) //nolint:errcheck
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
