@@ -1,0 +1,413 @@
+openapi: "3.0.3"
+info:
+  title: Saboteur Control API
+  description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
+  version: "1.0.0"
+
+servers:
+  - url: http://localhost:8081
+    description: Local control server
+
+security:
+  - ApiKeyAuth: []
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    MatchConfig:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Exact URL path match.
+        path_prefix:
+          type: string
+          description: URL path prefix match.
+        path_regex:
+          type: string
+          description: URL path regex match (RE2 syntax).
+        methods:
+          type: array
+          items:
+            type: string
+          description: HTTP methods (empty = all methods).
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: Request headers that must all match.
+        query_params:
+          type: object
+          additionalProperties:
+            type: string
+          description: Query parameters that must all match.
+
+    FaultConfig:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [latency, error, abort, timeout, body_corrupt, header_inject, throttle]
+        mode:
+          type: string
+          enum: [fixed, uniform, normal, empty, random_bytes, json_invalid, truncate]
+          description: Sub-mode for latency or body_corrupt fault types.
+        fixed_ms:
+          type: integer
+          description: Fixed latency in milliseconds.
+        min_ms:
+          type: integer
+          description: Minimum latency for uniform mode.
+        max_ms:
+          type: integer
+          description: Maximum latency for uniform mode.
+        mean_ms:
+          type: number
+          description: Mean latency for normal mode.
+        stddev_ms:
+          type: number
+          description: Standard deviation for normal mode.
+        apply_to:
+          type: string
+          enum: [request, response]
+          description: When to apply latency or header_inject fault.
+        status_code:
+          type: integer
+          description: HTTP status code for error fault.
+        body:
+          type: string
+          description: Response body for error fault.
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: Headers to inject (header_inject) or attach (error).
+        after_bytes:
+          type: integer
+          description: Bytes to send before aborting connection (abort fault).
+        truncate_bytes:
+          type: integer
+          description: Number of bytes to keep (truncate mode).
+        bytes_per_second:
+          type: integer
+          description: Throttle rate in bytes per second.
+
+    Rule:
+      type: object
+      required: [id, enabled, priority, percentage, match, fault]
+      properties:
+        id:
+          type: string
+        enabled:
+          type: boolean
+        priority:
+          type: integer
+          description: Lower number = higher priority.
+        description:
+          type: string
+        source:
+          type: string
+          enum: [config, runtime]
+          readOnly: true
+        match:
+          $ref: '#/components/schemas/MatchConfig'
+        percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        fault:
+          $ref: '#/components/schemas/FaultConfig'
+
+    FaultDetail:
+      type: object
+      properties:
+        type:
+          type: string
+        status_code:
+          type: integer
+
+    TrafficEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        method:
+          type: string
+        path:
+          type: string
+        query:
+          type: string
+        request_headers:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        matched_rule_id:
+          type: string
+        fault_applied:
+          $ref: '#/components/schemas/FaultDetail'
+          nullable: true
+        upstream_status:
+          type: integer
+          nullable: true
+        response_status:
+          type: integer
+        total_latency_ms:
+          type: integer
+        upstream_latency_ms:
+          type: integer
+          nullable: true
+        bytes_sent:
+          type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      security: []
+      responses:
+        "200":
+          description: Prometheus text format metrics
+
+  /api/config:
+    get:
+      summary: Get current effective configuration
+      responses:
+        "200":
+          description: Current configuration
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/rules:
+    get:
+      summary: List all rules
+      responses:
+        "200":
+          description: Array of rules sorted by priority
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Rule'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      summary: Create a new rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rule'
+      responses:
+        "201":
+          description: Rule created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "409":
+          description: Rule ID already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/rules/reset:
+    post:
+      summary: Delete all runtime rules (config-file rules preserved)
+      responses:
+        "200":
+          description: Reset complete
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/rules/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+
+    get:
+      summary: Get a rule by ID
+      responses:
+        "200":
+          description: Rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      summary: Replace a rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rule'
+      responses:
+        "200":
+          description: Updated rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      summary: Partially update a rule (enabled, priority, percentage)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                priority:
+                  type: integer
+                percentage:
+                  type: integer
+      responses:
+        "200":
+          description: Updated rule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      summary: Delete a rule
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/traffic:
+    get:
+      summary: List traffic log entries
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+        - name: path_filter
+          in: query
+          schema:
+            type: string
+          description: Substring filter on request path
+        - name: fault_only
+          in: query
+          schema:
+            type: boolean
+          description: Return only entries where a fault was applied
+      responses:
+        "200":
+          description: Traffic entries (newest first)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrafficEntry'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      summary: Clear the traffic log
+      responses:
+        "204":
+          description: Cleared
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/traffic/stream:
+    get:
+      summary: Server-sent events stream of live traffic entries
+      security: []
+      responses:
+        "200":
+          description: SSE stream (text/event-stream)
+
+  components:
+    responses:
+      Unauthorized:
+        description: Missing or invalid X-API-Key
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Error'
+      BadRequest:
+        description: Invalid request body
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Error'
+      NotFound:
+        description: Resource not found
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Error'
