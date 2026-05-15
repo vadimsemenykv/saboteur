@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Saboteur — Fault Injection Proxy</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <nav>
+    <span class="brand">⚡ Saboteur</span>
+    <a href="#" data-page="dashboard" class="active">Dashboard</a>
+    <a href="#" data-page="rules">Rules</a>
+    <a href="#" data-page="traffic">Traffic</a>
+    <input id="api-key-input" type="password" placeholder="API Key (optional)" style="max-width:160px;padding:4px 8px">
+    <button id="theme-btn" class="theme-btn">☾ Dark</button>
+  </nav>
+
+  <main>
+    <!-- ===== Dashboard ===== -->
+    <div id="page-dashboard" class="page active">
+      <div class="summary-grid">
+        <div class="card summary-card">
+          <div class="value" id="sum-requests">0</div>
+          <div class="label">Requests (session)</div>
+        </div>
+        <div class="card summary-card">
+          <div class="value" id="sum-faults">0</div>
+          <div class="label">Faults Injected</div>
+        </div>
+        <div class="card summary-card">
+          <div class="value" id="sum-rules">—</div>
+          <div class="label">Active Rules</div>
+        </div>
+        <div class="card summary-card">
+          <div class="value" id="sum-health">—</div>
+          <div class="label">Upstream Health</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h2>Live Traffic Feed</h2>
+          <span style="font-size:12px;color:var(--text-muted)">Last 20 requests · auto-updating</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>Fault</th><th>Latency</th>
+            </tr></thead>
+            <tbody id="feed-tbody">
+              <tr><td colspan="6" class="empty">Waiting for traffic…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Rules ===== -->
+    <div id="page-rules" class="page">
+      <div class="section-header">
+        <h2>Fault Rules</h2>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline" onclick="resetRules()">Reset Runtime</button>
+          <button class="btn btn-primary" onclick="openAddModal()">+ Add Rule</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>ID</th><th>Enabled</th><th>Match</th><th>Fault</th><th>%</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="rules-tbody">
+              <tr><td colspan="6" class="empty">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== Traffic ===== -->
+    <div id="page-traffic" class="page">
+      <div class="section-header">
+        <h2>Traffic Log</h2>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline" onclick="exportJSON()">Export JSON</button>
+          <button class="btn btn-outline" onclick="exportCSV()">Export CSV</button>
+        </div>
+      </div>
+
+      <div class="filter-row" style="margin-bottom:16px">
+        <input id="traffic-path-filter" type="text" placeholder="Filter path…" oninput="loadTraffic()">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);margin:0">
+          <input id="traffic-fault-only" type="checkbox" onchange="loadTraffic()" style="width:auto">
+          Faults only
+        </label>
+        <button class="btn btn-outline" onclick="loadTraffic()">Refresh</button>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>Fault</th><th>Latency</th><th>Bytes</th>
+            </tr></thead>
+            <tbody id="traffic-tbody">
+              <tr><td colspan="7" class="empty">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Rule editor modal -->
+<div id="rule-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <h2 id="modal-title">Add Rule</h2>
+    <form id="rule-form" onsubmit="event.preventDefault()">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="form-group">
+          <label>ID</label>
+          <input name="rule-id" required placeholder="my-rule">
+        </div>
+        <div class="form-group">
+          <label>Priority (lower = higher priority)</label>
+          <input name="rule-priority" type="number" value="10">
+        </div>
+        <div class="form-group">
+          <label>Percentage (0–100)</label>
+          <input name="rule-percentage" type="number" min="0" max="100" value="100">
+        </div>
+        <div class="form-group" style="display:flex;align-items:center;gap:10px;padding-top:20px">
+          <label class="toggle" style="margin:0">
+            <input name="rule-enabled" type="checkbox" checked>
+            <span class="toggle-slider"></span>
+          </label>
+          <span style="font-size:13px">Enabled</span>
+        </div>
+      </div>
+
+      <h3 style="margin:12px 0 8px;font-size:14px;color:var(--text-muted)">Match</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="form-group">
+          <label>Path prefix</label>
+          <input name="rule-path-prefix" placeholder="/api/" oninput="updateYAMLPreview()">
+        </div>
+        <div class="form-group">
+          <label>Methods (comma-separated)</label>
+          <input name="rule-methods" placeholder="GET,POST">
+        </div>
+      </div>
+
+      <h3 style="margin:12px 0 8px;font-size:14px;color:var(--text-muted)">Fault</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="form-group">
+          <label>Fault type</label>
+          <select name="rule-fault-type" oninput="updateYAMLPreview()">
+            <option>error</option>
+            <option>latency</option>
+            <option>abort</option>
+            <option>timeout</option>
+            <option>body_corrupt</option>
+            <option>header_inject</option>
+            <option>throttle</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Status code (error fault)</label>
+          <input name="rule-status-code" type="number" placeholder="503">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Body (error fault)</label>
+        <textarea name="rule-fault-body" placeholder='{"error":"down"}'></textarea>
+      </div>
+      <div class="form-group">
+        <label>Fixed latency ms (latency fault)</label>
+        <input name="rule-fixed-ms" type="number" placeholder="200">
+      </div>
+
+      <h3 style="margin:12px 0 8px;font-size:14px;color:var(--text-muted)">YAML Preview</h3>
+      <pre id="yaml-preview"></pre>
+    </form>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="testMatch()">Test Match</button>
+      <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveRule()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

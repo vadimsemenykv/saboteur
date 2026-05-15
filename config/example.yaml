@@ -1,0 +1,47 @@
+# Saboteur — example configuration file
+# All settings can also be provided via environment variables.
+
+proxy:
+  port: 8080                              # PROXY_PORT
+  upstream_url: "http://my-service:3000" # UPSTREAM_URL (required)
+  timeout_ms: 30000
+  max_idle_conns: 100
+
+control:
+  port: 8081                # CONTROL_PORT
+  bind: "0.0.0.0"           # CONTROL_BIND — set "127.0.0.1" for local-only
+  api_key: ""               # API_KEY — if set, require X-API-Key on control API
+
+traffic_log:
+  max_entries: 1000         # TRAFFIC_LOG_SIZE
+
+# log_level: info           # debug | info | warn | error  (LOG_LEVEL)
+# log_format: json          # json | text                   (LOG_FORMAT)
+
+rules:
+  - id: "example-latency"
+    enabled: false
+    priority: 100
+    description: "Add 200ms to all requests (disabled by default)"
+    match: {}
+    percentage: 100
+    fault:
+      type: latency
+      mode: fixed
+      fixed_ms: 200
+      apply_to: response
+
+  - id: "example-errors"
+    enabled: false
+    priority: 50
+    description: "Return 503 on 20% of /api/payment POST requests"
+    match:
+      path_prefix: "/api/payment"
+      methods: [POST]
+    percentage: 20
+    fault:
+      type: error
+      status_code: 503
+      body: '{"error":"service temporarily unavailable"}'
+      headers:
+        Retry-After: "30"
