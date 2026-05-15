@@ -13,7 +13,7 @@ docker login
 
 docker buildx build \
   --platform $PLATFORMS \
-  -f docker/DockerFile \
+  -f docker/Dockerfile \
   -t $REPO:v1.0.2 \
   -t $REPO:latest \
   --push \
