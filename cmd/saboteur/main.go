@@ -13,12 +13,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"saboteur/internal/config"
-	"saboteur/internal/control"
-	"saboteur/internal/metrics"
-	"saboteur/internal/proxy"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/control"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/proxy"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 func main() {

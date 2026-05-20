@@ -5,7 +5,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	"saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
 )
 
 func counterValue(t *testing.T, cv *prometheus.CounterVec, labels ...string) float64 {

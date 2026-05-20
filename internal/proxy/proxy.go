@@ -10,11 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"saboteur/internal/config"
-	"saboteur/internal/faults"
-	"saboteur/internal/metrics"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/faults"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 // New builds and returns an http.Handler that:

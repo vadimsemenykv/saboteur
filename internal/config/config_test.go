@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 func clearEnv(t *testing.T) {

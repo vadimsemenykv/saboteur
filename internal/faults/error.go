@@ -3,7 +3,7 @@ package faults
 import (
 	"net/http"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // ApplyError writes the configured status code, headers, and body to w.

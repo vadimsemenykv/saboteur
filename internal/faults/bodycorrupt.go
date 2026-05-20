@@ -6,7 +6,7 @@ import (
 	"math/rand"
 	"net/http"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // ApplyBodyCorrupt replaces resp.Body according to cfg.Mode.

@@ -3,7 +3,7 @@ package rules_test
 import (
 	"testing"
 
-	"saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
 )
 
 func makeRule(id string, priority int, source rules.Source) rules.Rule {

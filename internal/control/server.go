@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"net/http"
 
-	"saboteur/internal/config"
-	"saboteur/internal/metrics"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 // New builds and returns an *http.Server for the control API + UI.

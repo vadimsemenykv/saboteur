@@ -9,11 +9,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"saboteur/internal/config"
-	"saboteur/internal/control"
-	"saboteur/internal/metrics"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/control"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 func newTestServer(t *testing.T, apiKey string) (*httptest.Server, *rules.Store, *traffic.Log) {

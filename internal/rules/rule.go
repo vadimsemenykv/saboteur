@@ -1,6 +1,6 @@
 package rules
 
-import "saboteur/internal/config"
+import "github.com/vadimsemenykv/saboteur/internal/config"
 
 // Source indicates where a rule originated.
 type Source string

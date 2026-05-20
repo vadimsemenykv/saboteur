@@ -3,7 +3,7 @@ package faults
 import (
 	"net/http"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // ApplyHeaderInject merges cfg.Headers into target, overwriting existing values.
