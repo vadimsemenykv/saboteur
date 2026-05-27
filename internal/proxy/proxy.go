@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -37,7 +40,7 @@ func New(
 
 	// baseTransport is shared across all per-request proxies.
 	baseProxy := httputil.NewSingleHostReverseProxy(upstreamURL)
-	baseTransport := baseProxy.Transport // may be nil (uses http.DefaultTransport)
+	baseTransport := NewTransport(cfg.Proxy)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -85,10 +88,20 @@ func New(
 			Director:  baseProxy.Director,
 			Transport: baseTransport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				// A client that went away is not an upstream failure.
+				if r.Context().Err() == nil {
+					met.SetUpstreamHealth(false)
+				}
+				status := http.StatusBadGateway
+				if isTimeout(err) {
+					status = http.StatusGatewayTimeout
+				}
 				w.Header().Set("X-Proxy-Error", err.Error())
-				w.WriteHeader(http.StatusBadGateway)
+				w.WriteHeader(status)
 			},
 			ModifyResponse: func(resp *http.Response) error {
+				// Any HTTP response, whatever its status, means upstream is reachable.
+				met.SetUpstreamHealth(true)
 				if hasRule {
 					fc := matchedRule.Fault
 					switch fc.Type {
@@ -118,6 +131,33 @@ func New(
 
 		recordEntry(tlog, broadcaster, met, entryID, r, matchedRule, rw.code, rw.written, start, &upstreamStatus, &upstreamMs, faultType)
 	})
+}
+
+// NewTransport returns the upstream transport configured from the proxy settings.
+// MaxIdleConns and MaxIdleConnsPerHost come from max_idle_conns; ResponseHeaderTimeout
+// comes from timeout_ms. The timeout covers waiting for response headers only, so slow
+// (e.g. throttled) response bodies are not cut off. Zero or negative values keep the
+// http.DefaultTransport defaults.
+func NewTransport(pc config.ProxyConfig) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	if pc.MaxIdleConns > 0 {
+		t.MaxIdleConns = pc.MaxIdleConns
+		t.MaxIdleConnsPerHost = pc.MaxIdleConns
+	}
+	if pc.TimeoutMs > 0 {
+		t.ResponseHeaderTimeout = time.Duration(pc.TimeoutMs) * time.Millisecond
+	}
+	return t
+}
+
+// isTimeout reports whether err is an upstream timeout (504) rather than another
+// transport failure (502).
+func isTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // recordEntry logs to the traffic log, publishes to SSE, and records metrics.
