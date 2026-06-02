@@ -76,6 +76,15 @@ func main() {
 
 	controlSrv := control.New(cfg, store, tlog, broadcaster, met)
 
+	// Background TCP health check of the upstream.
+	healthCtx, stopHealth := context.WithCancel(context.Background())
+	defer stopHealth()
+	interval := time.Duration(cfg.Proxy.HealthCheckIntervalMs) * time.Millisecond
+	if err := proxy.StartHealthCheck(healthCtx, cfg.Proxy.UpstreamURL, interval, met); err != nil {
+		slog.Error("failed to start upstream health check", "err", err)
+		os.Exit(1)
+	}
+
 	// Signal handling.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
@@ -125,6 +134,7 @@ func main() {
 
 		default: // SIGTERM or SIGINT
 			slog.Info("shutdown signal received", "signal", sig)
+			stopHealth()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			proxySrv.Shutdown(ctx)   //nolint:errcheck

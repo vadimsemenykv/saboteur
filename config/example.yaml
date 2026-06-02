@@ -4,8 +4,9 @@
 proxy:
   port: 8080                              # PROXY_PORT
   upstream_url: "http://my-service:3000" # UPSTREAM_URL (required)
-  timeout_ms: 30000
-  max_idle_conns: 100
+  timeout_ms: 30000                      # max wait for upstream response headers; timeout -> 504
+  max_idle_conns: 100                     # idle keep-alive connections to upstream
+  health_check_interval_ms: 10000         # background TCP check of upstream; 0 disables
 
 control:
   port: 8081                # CONTROL_PORT

@@ -16,6 +16,9 @@ type ProxyConfig struct {
 	UpstreamURL  string `yaml:"upstream_url"   json:"upstream_url"`
 	TimeoutMs    int    `yaml:"timeout_ms"     json:"timeout_ms"`
 	MaxIdleConns int    `yaml:"max_idle_conns" json:"max_idle_conns"`
+	// HealthCheckIntervalMs is the period of the background TCP check of the upstream.
+	// 0 disables the check.
+	HealthCheckIntervalMs int `yaml:"health_check_interval_ms" json:"health_check_interval_ms"`
 }
 
 // ControlConfig holds settings for the control API server.

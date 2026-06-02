@@ -12,9 +12,10 @@ import (
 func Defaults() *Config {
 	return &Config{
 		Proxy: ProxyConfig{
-			Port:         8080,
-			TimeoutMs:    30000,
-			MaxIdleConns: 100,
+			Port:                  8080,
+			TimeoutMs:             30000,
+			MaxIdleConns:          100,
+			HealthCheckIntervalMs: 10000,
 		},
 		Control: ControlConfig{
 			Port: 8081,

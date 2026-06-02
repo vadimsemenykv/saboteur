@@ -78,3 +78,57 @@ func TestMissingUpstream(t *testing.T) {
 		t.Fatal("expected error for missing UPSTREAM_URL")
 	}
 }
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	p := t.TempDir() + "/config.yaml"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestHealthCheckInterval_DefaultWhenOmitted(t *testing.T) {
+	clearEnv(t)
+	// A pre-1.0.3 config without the new key keeps working and gets the default.
+	p := writeConfig(t, "proxy:\n  upstream_url: http://svc:3000\n  timeout_ms: 500\n")
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy.HealthCheckIntervalMs != 10000 {
+		t.Errorf("want default 10000, got %d", cfg.Proxy.HealthCheckIntervalMs)
+	}
+	if cfg.Proxy.TimeoutMs != 500 {
+		t.Errorf("want timeout_ms 500, got %d", cfg.Proxy.TimeoutMs)
+	}
+	if cfg.Proxy.MaxIdleConns != 100 {
+		t.Errorf("want default max_idle_conns 100, got %d", cfg.Proxy.MaxIdleConns)
+	}
+}
+
+func TestHealthCheckInterval_ZeroDisables(t *testing.T) {
+	clearEnv(t)
+	p := writeConfig(t, "proxy:\n  upstream_url: http://svc:3000\n  health_check_interval_ms: 0\n")
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy.HealthCheckIntervalMs != 0 {
+		t.Errorf("explicit 0 must be kept, got %d", cfg.Proxy.HealthCheckIntervalMs)
+	}
+}
+
+func TestExampleConfigLoads(t *testing.T) {
+	clearEnv(t)
+	cfg, err := config.Load("../../config/example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Rules) == 0 {
+		t.Error("example config should define rules")
+	}
+	if cfg.Proxy.HealthCheckIntervalMs != 10000 {
+		t.Errorf("want 10000, got %d", cfg.Proxy.HealthCheckIntervalMs)
+	}
+}
