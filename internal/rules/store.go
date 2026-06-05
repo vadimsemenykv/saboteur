@@ -53,6 +53,19 @@ func (s *Store) List() []Rule {
 	return out
 }
 
+// CountEnabled returns the number of enabled rules.
+func (s *Store) CountEnabled() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, r := range s.rules {
+		if r.Enabled {
+			n++
+		}
+	}
+	return n
+}
+
 // Update replaces an existing rule. Returns an error if the ID does not exist.
 func (s *Store) Update(r Rule) error {
 	s.mu.Lock()

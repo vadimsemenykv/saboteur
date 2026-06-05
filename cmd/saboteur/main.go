@@ -65,7 +65,7 @@ func main() {
 		slog.Error("failed to load config rules", "err", err)
 		os.Exit(1)
 	}
-	met.SetActiveRules(float64(countEnabled(store)))
+	met.SetActiveRules(float64(store.CountEnabled()))
 
 	// Build servers.
 	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met))
@@ -129,7 +129,7 @@ func main() {
 				})
 			}
 			store.ReplaceConfigRules(newRules)
-			met.SetActiveRules(float64(countEnabled(store)))
+			met.SetActiveRules(float64(store.CountEnabled()))
 			slog.Info("config reloaded", "rules", len(newRules))
 
 		default: // SIGTERM or SIGINT
@@ -157,16 +157,6 @@ func loadConfigRules(cfg *config.Config, store *rules.Store) error {
 	}
 	store.ReplaceConfigRules(rs)
 	return nil
-}
-
-func countEnabled(store *rules.Store) int {
-	n := 0
-	for _, r := range store.List() {
-		if r.Enabled {
-			n++
-		}
-	}
-	return n
 }
 
 // panicRecovery wraps h to recover from panics, return 502, and log the error.

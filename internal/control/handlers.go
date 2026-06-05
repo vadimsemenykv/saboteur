@@ -47,12 +47,12 @@ func newRouter(
 	}
 
 	r.Get("/api/rules", auth(listRules(store)))
-	r.Post("/api/rules", auth(createRule(store)))
-	r.Post("/api/rules/reset", auth(resetRules(store)))
+	r.Post("/api/rules", auth(createRule(store, met)))
+	r.Post("/api/rules/reset", auth(resetRules(store, met)))
 	r.Get("/api/rules/{id}", auth(getRule(store)))
-	r.Put("/api/rules/{id}", auth(replaceRule(store)))
-	r.Patch("/api/rules/{id}", auth(patchRule(store)))
-	r.Delete("/api/rules/{id}", auth(deleteRule(store)))
+	r.Put("/api/rules/{id}", auth(replaceRule(store, met)))
+	r.Patch("/api/rules/{id}", auth(patchRule(store, met)))
+	r.Delete("/api/rules/{id}", auth(deleteRule(store, met)))
 
 	r.Get("/api/traffic", auth(listTraffic(tlog)))
 	r.Delete("/api/traffic", auth(clearTraffic(tlog)))
@@ -78,6 +78,13 @@ func decodeJSON(r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// syncActiveRules recomputes the fault_proxy_rules_active gauge after a rule change.
+func syncActiveRules(store *rules.Store, met *metrics.Metrics) {
+	if met != nil {
+		met.SetActiveRules(float64(store.CountEnabled()))
+	}
+}
+
 // --- /health ---
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +99,7 @@ func listRules(store *rules.Store) http.HandlerFunc {
 	}
 }
 
-func createRule(store *rules.Store) http.HandlerFunc {
+func createRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var rule rules.Rule
 		if err := decodeJSON(r, &rule); err != nil {
@@ -104,6 +111,7 @@ func createRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
+		syncActiveRules(store, met)
 		writeJSON(w, http.StatusCreated, rule)
 	}
 }
@@ -120,7 +128,7 @@ func getRule(store *rules.Store) http.HandlerFunc {
 	}
 }
 
-func replaceRule(store *rules.Store) http.HandlerFunc {
+func replaceRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		var rule rules.Rule
@@ -133,11 +141,12 @@ func replaceRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		syncActiveRules(store, met)
 		writeJSON(w, http.StatusOK, rule)
 	}
 }
 
-func patchRule(store *rules.Store) http.HandlerFunc {
+func patchRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		existing, ok := store.Get(id)
@@ -169,24 +178,27 @@ func patchRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		syncActiveRules(store, met)
 		writeJSON(w, http.StatusOK, existing)
 	}
 }
 
-func deleteRule(store *rules.Store) http.HandlerFunc {
+func deleteRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		if err := store.Delete(id); err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		syncActiveRules(store, met)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func resetRules(store *rules.Store) http.HandlerFunc {
+func resetRules(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		store.Reset()
+		syncActiveRules(store, met)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 	}
 }

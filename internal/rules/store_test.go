@@ -127,3 +127,16 @@ func TestReplaceConfigRules(t *testing.T) {
 		t.Error("runtime rule rt1 should survive ReplaceConfigRules")
 	}
 }
+
+func TestStore_CountEnabled(t *testing.T) {
+	s := rules.New()
+	if n := s.CountEnabled(); n != 0 {
+		t.Fatalf("empty store: want 0, got %d", n)
+	}
+	s.Add(rules.Rule{ID: "a", Enabled: true})
+	s.Add(rules.Rule{ID: "b", Enabled: false})
+	s.ReplaceConfigRules([]rules.Rule{{ID: "c", Enabled: true}})
+	if n := s.CountEnabled(); n != 2 {
+		t.Errorf("want 2, got %d", n)
+	}
+}
