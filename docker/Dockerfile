@@ -6,7 +6,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /saboteur ./cmd/saboteur
+
+# Version baked into the binary (saboteur --version, GET /health).
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X main.version=${VERSION}" \
+    -o /saboteur ./cmd/saboteur
 
 # ===== Final stage =====
 FROM scratch

@@ -22,8 +22,9 @@ func NewRouter(
 	tlog *traffic.Log,
 	broadcaster *traffic.Broadcaster,
 	met *metrics.Metrics,
+	opts ...Option,
 ) http.Handler {
-	return newRouter(cfg, store, tlog, broadcaster, met)
+	return newRouter(cfg, store, tlog, broadcaster, met, buildOptions(opts))
 }
 
 func newRouter(
@@ -32,11 +33,12 @@ func newRouter(
 	tlog *traffic.Log,
 	broadcaster *traffic.Broadcaster,
 	met *metrics.Metrics,
+	o options,
 ) http.Handler {
 	r := chi.NewRouter()
 
 	// Public endpoints — no auth.
-	r.Get("/health", handleHealth)
+	r.Get("/health", handleHealth(o.version))
 	r.Handle("/metrics", promhttp.Handler())
 
 	// Auth-gated routes.
@@ -87,8 +89,10 @@ func syncActiveRules(store *rules.Store, met *metrics.Metrics) {
 
 // --- /health ---
 
-func handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+func handleHealth(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
+	}
 }
 
 // --- /api/rules ---

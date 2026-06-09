@@ -21,9 +21,18 @@ import (
 	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
+// version is set at build time: go build -ldflags "-X main.version=1.0.3".
+var version = "dev"
+
 func main() {
 	configPath := flag.String("config", os.Getenv("CONFIG_PATH"), "path to YAML config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("saboteur", version)
+		return
+	}
 
 	// Load config.
 	cfg, err := config.Load(*configPath)
@@ -74,7 +83,7 @@ func main() {
 		Handler: proxyHandler,
 	}
 
-	controlSrv := control.New(cfg, store, tlog, broadcaster, met)
+	controlSrv := control.New(cfg, store, tlog, broadcaster, met, control.WithVersion(version))
 
 	// Background TCP health check of the upstream.
 	healthCtx, stopHealth := context.WithCancel(context.Background())
@@ -91,7 +100,7 @@ func main() {
 
 	// Start proxy server.
 	go func() {
-		slog.Info("proxy listening", "addr", proxySrv.Addr, "upstream", cfg.Proxy.UpstreamURL)
+		slog.Info("proxy listening", "addr", proxySrv.Addr, "upstream", cfg.Proxy.UpstreamURL, "version", version)
 		if err := proxySrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("proxy server error", "err", err)
 			os.Exit(1)

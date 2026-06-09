@@ -185,3 +185,34 @@ func TestAPIKeyAuth(t *testing.T) {
 		t.Errorf("want 200 with correct key, got %d", resp.StatusCode)
 	}
 }
+
+func TestHealth_ReportsVersion(t *testing.T) {
+	cfg := &config.Config{}
+	h := control.NewRouter(cfg, rules.New(), traffic.New(1), traffic.NewBroadcaster(),
+		metrics.New(prometheus.NewRegistry()), control.WithVersion("1.0.3"))
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["status"] != "ok" || body["version"] != "1.0.3" {
+		t.Errorf("unexpected health body: %v", body)
+	}
+}
+
+func TestHealth_DefaultVersionDev(t *testing.T) {
+	srv, _, _ := newTestServer(t, "")
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["version"] != "dev" {
+		t.Errorf("want version dev, got %q", body["version"])
+	}
+}
