@@ -1,8 +1,41 @@
 # Saboteur — HTTP Fault Injection Proxy
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Docker Pulls](https://img.shields.io/docker/pulls/vadymsemeniuk/saboteur)](https://hub.docker.com/r/vadymsemeniuk/saboteur)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/vadimsemenykv/saboteur)](go.mod)
+
 A lightweight HTTP-layer fault injection proxy. Intercepts traffic and injects configurable faults based on rules — useful for testing service resilience in development and CI/CD.
 
 **Key differentiator from Toxiproxy:** operates at HTTP layer — understands URLs, methods, headers, and response bodies. Not TCP-level.
+
+---
+
+## Install
+
+### Docker
+
+```bash
+docker pull vadymsemeniuk/saboteur:latest
+```
+
+Images are multi-arch (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z` and `latest`.
+
+### go install
+
+```bash
+go install github.com/vadimsemenykv/saboteur/cmd/saboteur@latest
+```
+
+### Build from source
+
+```bash
+git clone https://github.com/vadimsemenykv/saboteur.git
+cd saboteur
+go build -o saboteur ./cmd/saboteur
+UPSTREAM_URL=http://localhost:3000 ./saboteur
+```
+
+Requires Go 1.26+.
 
 ---
 
@@ -11,7 +44,7 @@ A lightweight HTTP-layer fault injection proxy. Intercepts traffic and injects c
 ```bash
 docker run -p 8080:8080 -p 8081:8081 \
   -e UPSTREAM_URL=http://my-service:3000 \
-  yourname/saboteur
+  vadymsemeniuk/saboteur
 ```
 
 - **Port 8080** — proxy (send your real traffic here)
@@ -26,7 +59,16 @@ Open `http://localhost:8081` in your browser to use the web UI.
 ```bash
 docker run -p 8080:8080 -p 8081:8081 \
   -v $(pwd)/config/example.yaml:/etc/saboteur/config.yaml \
-  yourname/saboteur --config /etc/saboteur/config.yaml
+  vadymsemeniuk/saboteur --config /etc/saboteur/config.yaml
+```
+
+Instead of `--config` you can set `CONFIG_PATH`:
+
+```bash
+docker run -p 8080:8080 -p 8081:8081 \
+  -v $(pwd)/config/example.yaml:/etc/saboteur/config.yaml \
+  -e CONFIG_PATH=/etc/saboteur/config.yaml \
+  vadymsemeniuk/saboteur
 ```
 
 ---
@@ -47,16 +89,32 @@ All settings can be provided via YAML file or environment variables.
 
 | YAML key | Env var | Default | Description |
 |----------|---------|---------|-------------|
+| — (`--config` flag) | `CONFIG_PATH` | *(none)* | Path to the YAML config file. The `--config` flag takes precedence |
 | `proxy.upstream_url` | `UPSTREAM_URL` | *(required)* | URL to proxy traffic to |
 | `proxy.port` | `PROXY_PORT` | `8080` | Proxy listener port |
-| `proxy.timeout_ms` | — | `30000` | Upstream request timeout |
-| `proxy.max_idle_conns` | — | `100` | Max idle upstream connections |
+| `proxy.timeout_ms` | — | `30000` | Max wait for upstream response headers. On timeout the proxy returns `504`. `0` disables |
+| `proxy.max_idle_conns` | — | `100` | Max idle keep-alive connections to upstream (total and per host) |
+| `proxy.health_check_interval_ms` | — | `10000` | Background TCP check of the upstream for `fault_proxy_upstream_healthy`. `0` disables |
 | `control.port` | `CONTROL_PORT` | `8081` | Control API + UI port |
 | `control.bind` | `CONTROL_BIND` | `0.0.0.0` | Control bind address |
 | `control.api_key` | `API_KEY` | *(none)* | If set, require `X-API-Key` header on control API |
 | `traffic_log.max_entries` | `TRAFFIC_LOG_SIZE` | `1000` | Ring-buffer size |
 | `log_level` | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `log_format` | `LOG_FORMAT` | `json` | `json` / `text` |
+
+### Upstream errors and timeouts
+
+- `proxy.timeout_ms` limits the wait for the upstream **response headers**, not the whole request, so long or throttled response bodies are not cut off.
+- Upstream timeout → `504 Gateway Timeout`. Any other upstream transport error (connection refused, reset, DNS) → `502 Bad Gateway`. The error text is in the `X-Proxy-Error` response header.
+
+### Version
+
+```bash
+saboteur --version            # saboteur 1.0.3
+curl localhost:8081/health    # {"status":"ok","version":"1.0.3"}
+```
+
+Release builds set the version with `-ldflags "-X main.version=X.Y.Z"`; a plain `go build` reports `dev`.
 
 ---
 
@@ -182,7 +240,7 @@ Base URL: `http://localhost:8081`
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Health check |
+| GET | `/health` | Health check, returns `status` and `version` |
 | GET | `/metrics` | Prometheus metrics |
 | GET | `/api/rules` | List all rules |
 | POST | `/api/rules` | Create rule |
@@ -251,8 +309,8 @@ Available at `http://localhost:8081/metrics`.
 | `fault_proxy_faults_total` | rule_id, fault_type | Requests where a fault was injected |
 | `fault_proxy_request_duration_ms` | quantile | End-to-end latency (includes injected latency) |
 | `fault_proxy_upstream_duration_ms` | quantile | Upstream-only latency |
-| `fault_proxy_rules_active` | — | Number of enabled rules |
-| `fault_proxy_upstream_healthy` | — | 1 = reachable, 0 = unreachable |
+| `fault_proxy_rules_active` | — | Number of enabled rules. Updated at startup, on SIGHUP and after every rule change via the API |
+| `fault_proxy_upstream_healthy` | — | `1` after any upstream HTTP response or a successful TCP check, `0` after a transport error or a failed TCP check |
 
 ---
 
@@ -276,12 +334,31 @@ go test -race ./...
 docker build -f docker/Dockerfile -t saboteur .
 ```
 
-Multi-arch:
+Pass a version into the image:
+
+```bash
+docker build -f docker/Dockerfile --build-arg VERSION=1.0.3 -t saboteur .
+```
+
+Multi-arch build and push (tags `v1.0.3` and `latest`):
+
+```bash
+./build-and-push.sh 1.0.3
+```
+
+The script requires the version argument. It runs the equivalent of:
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -f docker/Dockerfile -t yourname/saboteur:latest --push .
+  -f docker/Dockerfile --build-arg VERSION=1.0.3 \
+  -t vadymsemeniuk/saboteur:v1.0.3 -t vadymsemeniuk/saboteur:latest --push .
 ```
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -291,3 +368,9 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 - gRPC support
 - Persistent rule storage (config file is the persistence layer)
 - TLS termination on the proxy port
+
+---
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
