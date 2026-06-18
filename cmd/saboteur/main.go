@@ -129,14 +129,7 @@ func main() {
 				slog.Error("config reload failed", "err", err)
 				continue
 			}
-			newRules := make([]rules.Rule, 0, len(newCfg.Rules))
-			for _, rc := range newCfg.Rules {
-				newRules = append(newRules, rules.Rule{
-					ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
-					Description: rc.Description, Source: rules.SourceConfig,
-					Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
-				})
-			}
+			newRules := configRules(newCfg)
 			store.ReplaceConfigRules(newRules)
 			met.SetActiveRules(float64(store.CountEnabled()))
 			slog.Info("config reloaded", "rules", len(newRules))
@@ -156,16 +149,22 @@ func main() {
 
 // loadConfigRules converts config.RuleConfig slice to rules.Rule and loads them.
 func loadConfigRules(cfg *config.Config, store *rules.Store) error {
+	store.ReplaceConfigRules(configRules(cfg))
+	return nil
+}
+
+// configRules converts the rules of a loaded config into store rules.
+func configRules(cfg *config.Config) []rules.Rule {
 	rs := make([]rules.Rule, 0, len(cfg.Rules))
 	for _, rc := range cfg.Rules {
 		rs = append(rs, rules.Rule{
 			ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
 			Description: rc.Description, Source: rules.SourceConfig,
 			Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
+			Expiry: rc.Expiry,
 		})
 	}
-	store.ReplaceConfigRules(rs)
-	return nil
+	return rs
 }
 
 // panicRecovery wraps h to recover from panics, return 502, and log the error.
