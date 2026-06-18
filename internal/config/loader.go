@@ -50,6 +50,12 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("upstream URL is required (set UPSTREAM_URL or proxy.upstream_url in config)")
 	}
 
+	for _, r := range cfg.Rules {
+		if err := r.Expiry.Validate(); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+		}
+	}
+
 	return cfg, nil
 }
 

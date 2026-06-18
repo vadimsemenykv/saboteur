@@ -132,3 +132,63 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Errorf("want 10000, got %d", cfg.Proxy.HealthCheckIntervalMs)
 	}
 }
+
+func TestExpiry_ParsedFromYAML(t *testing.T) {
+	clearEnv(t)
+	p := writeConfig(t, `
+proxy:
+  upstream_url: http://svc:3000
+rules:
+  - id: payment-errors
+    percentage: 100
+    match: { path: "/api/payment" }
+    fault: { type: error, status_code: 503 }
+    expiry:
+      after_ms: 300000
+      after_faults: 200
+      action: delete
+  - id: no-expiry
+    fault: { type: error, status_code: 500 }
+`)
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := cfg.Rules[0].Expiry
+	if e == nil || e.AfterMs != 300000 || e.AfterFaults != 200 || e.Action != "delete" {
+		t.Errorf("unexpected expiry: %+v", e)
+	}
+	if cfg.Rules[1].Expiry != nil {
+		t.Errorf("rule without expiry must have nil Expiry, got %+v", cfg.Rules[1].Expiry)
+	}
+}
+
+func TestExpiry_InvalidIsLoadError(t *testing.T) {
+	cases := map[string]string{
+		"bad action":     "action: explode",
+		"negative ms":    "after_ms: -1",
+		"negative count": "after_faults: -5",
+	}
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			p := writeConfig(t, "proxy:\n  upstream_url: http://svc\nrules:\n  - id: r\n    fault: { type: error }\n    expiry:\n      "+line+"\n")
+			if _, err := config.Load(p); err == nil {
+				t.Errorf("want load error for %q", line)
+			}
+		})
+	}
+}
+
+func TestExpiry_ActionOrDefault(t *testing.T) {
+	var nilExp *config.ExpiryConfig
+	if got := nilExp.ActionOrDefault(); got != "disable" {
+		t.Errorf("nil: want disable, got %s", got)
+	}
+	if got := (&config.ExpiryConfig{}).ActionOrDefault(); got != "disable" {
+		t.Errorf("empty: want disable, got %s", got)
+	}
+	if got := (&config.ExpiryConfig{Action: "delete"}).ActionOrDefault(); got != "delete" {
+		t.Errorf("want delete, got %s", got)
+	}
+}

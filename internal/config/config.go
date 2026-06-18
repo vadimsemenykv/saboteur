@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 // Config is the top-level configuration structure.
 type Config struct {
 	Proxy      ProxyConfig      `yaml:"proxy"       json:"proxy"`
@@ -42,6 +44,53 @@ type RuleConfig struct {
 	Match       MatchConfig `yaml:"match"       json:"match"`
 	Percentage  int         `yaml:"percentage"  json:"percentage"`
 	Fault       FaultConfig `yaml:"fault"       json:"fault"`
+	// Expiry optionally disables or deletes the rule after a time or a number of faults.
+	Expiry *ExpiryConfig `yaml:"expiry,omitempty" json:"expiry,omitempty"`
+}
+
+// Expiry actions.
+const (
+	ExpiryActionDisable = "disable"
+	ExpiryActionDelete  = "delete"
+)
+
+// ExpiryConfig makes a rule switch itself off. Both triggers are optional; whichever
+// happens first fires. The timer and the counter start when the rule is created and
+// restart every time it is enabled.
+type ExpiryConfig struct {
+	// AfterMs expires the rule this many milliseconds after creation or enabling. 0 = off.
+	AfterMs int64 `yaml:"after_ms,omitempty" json:"after_ms,omitempty"`
+	// AfterFaults expires the rule after the fault was applied this many times. 0 = off.
+	AfterFaults int64 `yaml:"after_faults,omitempty" json:"after_faults,omitempty"`
+	// Action is "disable" (default) or "delete".
+	Action string `yaml:"action,omitempty" json:"action,omitempty"`
+}
+
+// Validate checks the expiry settings. A nil ExpiryConfig is valid.
+func (e *ExpiryConfig) Validate() error {
+	if e == nil {
+		return nil
+	}
+	if e.AfterMs < 0 {
+		return fmt.Errorf("expiry.after_ms must be >= 0, got %d", e.AfterMs)
+	}
+	if e.AfterFaults < 0 {
+		return fmt.Errorf("expiry.after_faults must be >= 0, got %d", e.AfterFaults)
+	}
+	switch e.Action {
+	case "", ExpiryActionDisable, ExpiryActionDelete:
+	default:
+		return fmt.Errorf("expiry.action must be %q or %q, got %q", ExpiryActionDisable, ExpiryActionDelete, e.Action)
+	}
+	return nil
+}
+
+// ActionOrDefault returns the configured action, defaulting to "disable".
+func (e *ExpiryConfig) ActionOrDefault() string {
+	if e == nil || e.Action == "" {
+		return ExpiryActionDisable
+	}
+	return e.Action
 }
 
 // MatchConfig specifies request conditions that must all be true for a rule to match.
