@@ -85,14 +85,16 @@ func main() {
 
 	controlSrv := control.New(cfg, store, tlog, broadcaster, met, control.WithVersion(version))
 
-	// Background TCP health check of the upstream.
-	healthCtx, stopHealth := context.WithCancel(context.Background())
-	defer stopHealth()
+	// Background tasks: upstream TCP health check and rule expiry ticker.
+	bgCtx, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
 	interval := time.Duration(cfg.Proxy.HealthCheckIntervalMs) * time.Millisecond
-	if err := proxy.StartHealthCheck(healthCtx, cfg.Proxy.UpstreamURL, interval, met); err != nil {
+	if err := proxy.StartHealthCheck(bgCtx, cfg.Proxy.UpstreamURL, interval, met); err != nil {
 		slog.Error("failed to start upstream health check", "err", err)
 		os.Exit(1)
 	}
+	store.SetExpiryHook(proxy.ExpiryRecorder(store, tlog, broadcaster, met))
+	go store.RunExpiry(bgCtx, time.Second)
 
 	// Signal handling.
 	sigCh := make(chan os.Signal, 1)
@@ -136,7 +138,7 @@ func main() {
 
 		default: // SIGTERM or SIGINT
 			slog.Info("shutdown signal received", "signal", sig)
-			stopHealth()
+			stopBackground()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			proxySrv.Shutdown(ctx)   //nolint:errcheck
