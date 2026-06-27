@@ -80,6 +80,15 @@ func decodeJSON(r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// writeStoredRule responds with the rule as stored, including read-only runtime fields
+// (faults_applied, expires_at). Falls back to the given rule if it is already gone.
+func writeStoredRule(w http.ResponseWriter, store *rules.Store, rule rules.Rule, status int) {
+	if stored, ok := store.Get(rule.ID); ok {
+		rule = stored
+	}
+	writeJSON(w, status, rule)
+}
+
 // syncActiveRules recomputes the fault_proxy_rules_active gauge after a rule change.
 func syncActiveRules(store *rules.Store, met *metrics.Metrics) {
 	if met != nil {
@@ -110,13 +119,17 @@ func createRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if err := rule.Expiry.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		rule.Source = rules.SourceRuntime
 		if err := store.Add(rule); err != nil {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
 		syncActiveRules(store, met)
-		writeJSON(w, http.StatusCreated, rule)
+		writeStoredRule(w, store, rule, http.StatusCreated)
 	}
 }
 
@@ -140,13 +153,17 @@ func replaceRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		if err := rule.Expiry.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		rule.ID = id
 		if err := store.Update(rule); err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
 		syncActiveRules(store, met)
-		writeJSON(w, http.StatusOK, rule)
+		writeStoredRule(w, store, rule, http.StatusOK)
 	}
 }
 
@@ -183,7 +200,7 @@ func patchRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 			return
 		}
 		syncActiveRules(store, met)
-		writeJSON(w, http.StatusOK, existing)
+		writeStoredRule(w, store, existing, http.StatusOK)
 	}
 }
 
