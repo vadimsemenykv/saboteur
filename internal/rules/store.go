@@ -131,8 +131,8 @@ func (s *Store) CountEnabled() int {
 }
 
 // Update replaces an existing rule. Returns an error if the ID does not exist.
-// The expiry timer and fault counter restart when the rule goes from disabled to
-// enabled; otherwise they are kept.
+// The rule keeps its Source. The expiry timer and fault counter restart when the rule
+// goes from disabled to enabled; otherwise they are kept.
 func (s *Store) Update(r Rule) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,7 +144,9 @@ func (s *Store) Update(r Rule) error {
 	if !e.rule.Enabled && r.Enabled {
 		state = newRuleState(s.now())
 	}
-	s.rules[r.ID] = &entry{rule: stripRuntime(r), state: state}
+	r = stripRuntime(r)
+	r.Source = e.rule.Source
+	s.rules[r.ID] = &entry{rule: r, state: state}
 	return nil
 }
 
