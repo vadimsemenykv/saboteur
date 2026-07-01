@@ -140,3 +140,25 @@ func TestStore_CountEnabled(t *testing.T) {
 		t.Errorf("want 2, got %d", n)
 	}
 }
+
+func TestUpdate_KeepsSource(t *testing.T) {
+	s := rules.New()
+	s.Add(makeRule("rt", 1, rules.SourceRuntime))
+	s.ReplaceConfigRules([]rules.Rule{makeRule("cfg", 2, rules.SourceConfig)})
+
+	// A PUT body normally has no source; Update must not drop it.
+	s.Update(rules.Rule{ID: "rt", Enabled: true, Priority: 1})
+	s.Update(rules.Rule{ID: "cfg", Enabled: true, Priority: 2, Source: rules.SourceRuntime})
+
+	if r, _ := s.Get("rt"); r.Source != rules.SourceRuntime {
+		t.Errorf("rt: want runtime, got %q", r.Source)
+	}
+	if r, _ := s.Get("cfg"); r.Source != rules.SourceConfig {
+		t.Errorf("cfg: want config, got %q", r.Source)
+	}
+	// Reset still removes the replaced runtime rule.
+	s.Reset()
+	if _, ok := s.Get("rt"); ok {
+		t.Error("reset must delete runtime rule after PUT")
+	}
+}
