@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Saboteur Control API
   description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
-  version: "1.0.3"
+  version: "1.1.0"
 
 servers:
   - url: http://localhost:8081
@@ -12,6 +12,26 @@ security:
   - ApiKeyAuth: []
 
 components:
+  responses:
+    Unauthorized:
+      description: Missing or invalid X-API-Key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: Invalid request body
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
   securitySchemes:
     ApiKeyAuth:
       type: apiKey
@@ -98,6 +118,29 @@ components:
           type: integer
           description: Throttle rate in bytes per second.
 
+    ExpiryConfig:
+      type: object
+      description: >
+        Optional self-expiry. Both triggers are optional; whichever comes first fires.
+        The timer and the counter start when the rule is created and restart every time
+        it is enabled (enabled false -> true).
+      properties:
+        after_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expire this many milliseconds after creation or enabling. 0 = off.
+        after_faults:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expire after the fault was applied this many times (counted after the percentage check). 0 = off.
+        action:
+          type: string
+          enum: [disable, delete]
+          default: disable
+          description: disable keeps the rule but turns it off; delete removes it.
+
     Rule:
       type: object
       required: [id, enabled, priority, percentage, match, fault]
@@ -123,6 +166,18 @@ components:
           maximum: 100
         fault:
           $ref: '#/components/schemas/FaultConfig'
+        expiry:
+          $ref: '#/components/schemas/ExpiryConfig'
+        faults_applied:
+          type: integer
+          format: int64
+          readOnly: true
+          description: Requests the fault was applied to since the rule was created or last enabled.
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: RFC 3339 time when the rule expires by expiry.after_ms. Present only for enabled rules with after_ms.
 
     FaultDetail:
       type: object
@@ -170,6 +225,19 @@ components:
           nullable: true
         bytes_sent:
           type: integer
+        event:
+          type: string
+          enum: [rule_expired]
+          description: >
+            Absent for proxied requests. Set for event entries, which carry only
+            id, timestamp, event, rule_id and reason.
+        rule_id:
+          type: string
+          description: Rule the event is about (event entries only).
+        reason:
+          type: string
+          enum: [time, faults]
+          description: Why the rule expired (rule_expired only).
 
     Error:
       type: object
@@ -358,6 +426,7 @@ paths:
 
     patch:
       summary: Partially update a rule (enabled, priority, percentage)
+      description: Setting enabled from false to true restarts the expiry timer and the faults_applied counter.
       requestBody:
         required: true
         content:
@@ -441,24 +510,3 @@ paths:
       responses:
         "200":
           description: SSE stream (text/event-stream)
-
-  components:
-    responses:
-      Unauthorized:
-        description: Missing or invalid X-API-Key
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'
-      BadRequest:
-        description: Invalid request body
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'
-      NotFound:
-        description: Resource not found
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'
