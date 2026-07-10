@@ -46,3 +46,18 @@ rules:
       body: '{"error":"service temporarily unavailable"}'
       headers:
         Retry-After: "30"
+
+  - id: "example-expiring"
+    enabled: false
+    priority: 40
+    description: "503 on /api/checkout; turns itself off after 5 minutes or 200 faults"
+    match:
+      path: "/api/checkout"
+    percentage: 100
+    fault:
+      type: error
+      status_code: 503
+    expiry:
+      after_ms: 300000      # 5 minutes after creation or enabling
+      after_faults: 200     # or after 200 applied faults
+      action: disable       # disable | delete

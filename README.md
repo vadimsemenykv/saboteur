@@ -234,6 +234,46 @@ rules:
 
 ---
 
+## Rule Expiry
+
+A rule can switch itself off after a time or after a number of applied faults. Use it in CI so that a fault left behind by a test that failed before teardown does not break the next tests.
+
+```yaml
+rules:
+  - id: "payment-errors"
+    enabled: true
+    percentage: 100
+    match: { path: "/api/payment" }
+    fault: { type: error, status_code: 503 }
+    expiry:
+      after_ms: 300000   # 5 minutes after creation or enabling
+      after_faults: 200  # or after 200 applied faults
+      action: disable    # disable (default) | delete
+```
+
+- Both triggers are optional. Whichever comes first fires.
+- `after_faults` counts requests the fault was actually applied to, i.e. after the `percentage` check. The counter is atomic: with `after_faults: 1` and 100 parallel requests exactly one request gets the fault.
+- The timer and the counter start when the rule is created and restart every time it is enabled (`enabled` from `false` to `true`, via PATCH, PUT or the UI toggle). Other updates keep them running.
+- `disable` keeps the rule but turns it off. `delete` removes it.
+- A **config-file** rule removed with `action: delete` (or turned off with `disable`) comes back as written in the file on the next `SIGHUP`.
+- Expiry is checked on every evaluation of the rule and by a background ticker once per second, so a time-based rule expires even without traffic.
+
+Observability:
+
+- `GET /api/rules` and `GET /api/rules/{id}` include read-only `faults_applied` and, for enabled rules with `after_ms`, `expires_at` (RFC 3339).
+- The traffic log and the SSE stream get a `rule_expired` event: `{"id":"…","timestamp":"…","event":"rule_expired","rule_id":"payment-errors","reason":"faults"}` (`reason` is `time` or `faults`).
+- Metric `fault_proxy_rules_expired_total{reason}`.
+- The web UI shows the remaining time and the number of applied faults for each rule.
+
+```bash
+# A rule that fails the next 3 payment calls, then turns itself off
+curl -X POST http://localhost:8081/api/rules \
+  -H "Content-Type: application/json" \
+  -d '{"id":"pay-3x","enabled":true,"priority":1,"percentage":100,"match":{"path":"/api/payment"},"fault":{"type":"error","status_code":503},"expiry":{"after_faults":3}}'
+```
+
+---
+
 ## Control API Overview
 
 Base URL: `http://localhost:8081`
@@ -242,16 +282,16 @@ Base URL: `http://localhost:8081`
 |--------|------|-------------|
 | GET | `/health` | Health check, returns `status` and `version` |
 | GET | `/metrics` | Prometheus metrics |
-| GET | `/api/rules` | List all rules |
+| GET | `/api/rules` | List all rules (with read-only `faults_applied`, `expires_at`) |
 | POST | `/api/rules` | Create rule |
 | GET | `/api/rules/{id}` | Get rule |
 | PUT | `/api/rules/{id}` | Replace rule |
-| PATCH | `/api/rules/{id}` | Update fields (enabled, priority, percentage) |
+| PATCH | `/api/rules/{id}` | Update fields (enabled, priority, percentage). Enabling restarts the expiry timer and counter |
 | DELETE | `/api/rules/{id}` | Delete rule |
 | POST | `/api/rules/reset` | Delete all runtime rules (preserves config-file rules) |
 | GET | `/api/traffic` | Traffic log (`?limit=100&path_filter=&fault_only=true`) |
 | DELETE | `/api/traffic` | Clear traffic log |
-| GET | `/api/traffic/stream` | SSE stream of live traffic |
+| GET | `/api/traffic/stream` | SSE stream of live traffic and `rule_expired` events |
 | GET | `/api/config` | Current effective configuration |
 
 Full spec: [`openapi.yaml`](openapi.yaml)
@@ -295,7 +335,7 @@ Send `SIGHUP` to reload the config file without restarting:
 kill -HUP $(pgrep saboteur)
 ```
 
-Config-file rules are replaced atomically. Runtime rules (created via API) are preserved.
+Config-file rules are replaced atomically, with fresh expiry timers and counters. Config rules that expired (disabled or deleted) come back as written in the file. Runtime rules (created via API) are preserved.
 
 ---
 
@@ -311,6 +351,7 @@ Available at `http://localhost:8081/metrics`.
 | `fault_proxy_upstream_duration_ms` | quantile | Upstream-only latency |
 | `fault_proxy_rules_active` | — | Number of enabled rules. Updated at startup, on SIGHUP and after every rule change via the API |
 | `fault_proxy_upstream_healthy` | — | `1` after any upstream HTTP response or a successful TCP check, `0` after a transport error or a failed TCP check |
+| `fault_proxy_rules_expired_total` | reason | Rules that expired, by `time` or `faults` |
 
 ---
 

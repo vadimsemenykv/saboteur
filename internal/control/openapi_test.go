@@ -22,9 +22,7 @@ type openAPIDoc struct {
 		Version string `yaml:"version"`
 	} `yaml:"info"`
 	Paths      map[string]map[string]any `yaml:"paths"`
-	Components struct {
-		Schemas map[string]any `yaml:"schemas"`
-	} `yaml:"components"`
+	Components map[string]map[string]any `yaml:"components"`
 }
 
 func loadOpenAPI(t *testing.T) (openAPIDoc, string) {
@@ -69,18 +67,34 @@ func TestOpenAPI_DocumentsAllRoutes(t *testing.T) {
 	}
 }
 
-// TestOpenAPI_RefsResolve checks every local schema $ref points to a defined schema.
+// TestOpenAPI_RefsResolve checks every local $ref (#/components/<kind>/<name>) points
+// to a defined component and that every key under paths is a path.
 func TestOpenAPI_RefsResolve(t *testing.T) {
 	doc, raw := loadOpenAPI(t)
-	const prefix = "#/components/schemas/"
+	const prefix = "#/components/"
+	refs := 0
 	for _, line := range strings.Split(raw, "\n") {
 		i := strings.Index(line, prefix)
 		if i < 0 {
 			continue
 		}
-		name := strings.Trim(line[i+len(prefix):], `'" `)
-		if _, ok := doc.Components.Schemas[name]; !ok {
-			t.Errorf("unresolved $ref to schema %q", name)
+		ref := strings.Trim(line[i+len(prefix):], `'" `)
+		kind, name, ok := strings.Cut(ref, "/")
+		if !ok {
+			t.Errorf("malformed $ref %q", ref)
+			continue
+		}
+		if _, ok := doc.Components[kind][name]; !ok {
+			t.Errorf("unresolved $ref to %s/%s", kind, name)
+		}
+		refs++
+	}
+	if refs == 0 {
+		t.Error("no $refs found; parser broken?")
+	}
+	for p := range doc.Paths {
+		if !strings.HasPrefix(p, "/") {
+			t.Errorf("paths key %q is not a path (mis-indented block?)", p)
 		}
 	}
 	if doc.Info.Version == "" {

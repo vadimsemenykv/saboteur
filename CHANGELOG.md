@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- Rule expiry: an optional `expiry` block (`after_ms`, `after_faults`, `action: disable | delete`) makes a rule turn itself off or remove itself after a time or after N applied faults, whichever comes first. The timer and counter start at creation and restart on every enable. Expiry is checked on every evaluation and by a once-per-second ticker.
+- Read-only `faults_applied` and `expires_at` (RFC 3339) fields in `GET /api/rules` and `GET /api/rules/{id}`.
+- `rule_expired` event (`rule_id`, `reason`: `time` or `faults`) in the traffic log and the SSE stream.
+- Metric `fault_proxy_rules_expired_total{reason}`.
+- Web UI: Expiry column with the remaining time and applied faults; expiry fields in the rule editor; `rule_expired` events in the live feed and traffic page.
+
+### Changed
+
+- `POST`, `PUT` and `PATCH /api/rules` respond with the rule as stored, including the read-only fields.
+- `POST` and `PUT /api/rules` reject invalid `expiry` settings with `400`; invalid `expiry` in the config file is a load error.
+
+### Fixed
+
+- `PUT /api/rules/{id}` dropped the rule's `source`, so a replaced runtime rule survived `POST /api/rules/reset`.
+- Editing a rule in the web UI dropped fields the form does not show (for example `match.path`, headers, regex).
+- `openapi.yaml`: shared `responses` (`Unauthorized`, `BadRequest`, `NotFound`) were nested under `paths`, so their `$ref`s did not resolve.
+
 ## [1.0.3] - 2026-12-09
 
 ### Added
@@ -31,5 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/vadimsemenykv/saboteur/releases/tag/v1.0.3
