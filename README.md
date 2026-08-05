@@ -83,6 +83,73 @@ Uses `docker-compose.yml` in the repo root. Spins up `saboteur` + a mock upstrea
 
 ---
 
+## Use in Go tests
+
+Start Saboteur from a Go test with [Testcontainers](https://golang.testcontainers.org/) and drive it with the Go client. Requires Docker.
+
+```bash
+go get github.com/vadimsemenykv/saboteur/testcontainer
+```
+
+```go
+import (
+	"github.com/vadimsemenykv/saboteur/client"
+	"github.com/vadimsemenykv/saboteur/testcontainer"
+)
+
+func TestPaymentRetries(t *testing.T) {
+	ctx := context.Background()
+	provider := httptest.NewServer(paymentStub) // upstream on the test host
+
+	sab, err := testcontainer.Run(ctx, testcontainer.WithUpstream(provider.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sab.Terminate(ctx)
+
+	proxyURL, _ := sab.ProxyURL(ctx) // point the service under test here
+	_, err = sab.Client().CreateRule(ctx, client.Rule{
+		ID: "payment-errors", Enabled: true, Percentage: 100,
+		Match:  client.Match{Path: "/api/payment"},
+		Fault:  client.Fault{Type: client.FaultError, StatusCode: 503},
+		Expiry: &client.Expiry{AfterFaults: 2}, // fail twice, then recover
+	})
+	// ... call the service through proxyURL and assert it retried ...
+}
+```
+
+`testcontainer.Run` options:
+
+| Option | Description |
+|--------|-------------|
+| `WithImage(image)` | Image to run. Default `vadymsemeniuk/saboteur:latest` |
+| `WithUpstream(url)` | `UPSTREAM_URL`. A URL on this machine (`localhost`, `127.0.0.1`, e.g. an `httptest.Server`) is reached through Testcontainers host port access as `host.testcontainers.internal`. Start the server before `Run` |
+| `WithConfigFile(path)` | Copies a YAML config into the container and sets `CONFIG_PATH`. Keep the default ports 8080/8081 |
+| `WithAPIKey(key)` | Protects the control API; `Client()` sends the key |
+
+`Container` methods: `ProxyURL(ctx)`, `ControlURL(ctx)`, `Client()`, `Terminate(ctx)`. `Run` waits until `GET /health` on port 8081 answers.
+
+The `testcontainer` module has its own `go.mod`, so `testcontainers-go` is not a dependency of the main module. Its container tests run only with the `integration` build tag:
+
+```bash
+cd testcontainer && go test -tags integration ./...
+```
+
+A complete example — a checkout service whose retry and fallback are tested through Saboteur — is in [`examples/go-testcontainers`](examples/go-testcontainers).
+
+### Go client only
+
+If Saboteur already runs (Docker Compose, CI service), use the client package directly:
+
+```go
+c := client.New("http://localhost:8081", client.WithAPIKey("secret"))
+rules, err := c.ListRules(ctx)
+```
+
+Methods take a `context.Context`: `ListRules`, `GetRule`, `CreateRule`, `ReplaceRule`, `PatchRule`, `DeleteRule`, `ResetRules`, `Traffic`, `ClearTraffic`, `Health`. Non-2xx responses are returned as `*client.APIError` with `StatusCode` and `Message`.
+
+---
+
 ## Configuration Reference
 
 All settings can be provided via YAML file or environment variables.
@@ -365,8 +432,15 @@ UPSTREAM_URL=http://localhost:3000 ./saboteur
 ### Run tests
 
 ```bash
-go test ./...
+go vet ./...
 go test -race ./...
+```
+
+`testcontainer/` and `examples/go-testcontainers/` are separate modules; run their tests from their directories. Container tests need Docker and `-tags integration`; set `SABOTEUR_IMAGE` to test a local image:
+
+```bash
+docker build -f docker/Dockerfile -t saboteur:dev .
+cd testcontainer && SABOTEUR_IMAGE=saboteur:dev go test -tags integration ./...
 ```
 
 ### Build Docker image
@@ -400,6 +474,17 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md).
+
+### Releasing
+
+Releases are made by hand, without CI:
+
+1. On `release/vX.Y.Z` run `go vet ./...` and `go test -race ./...` (also in `testcontainer/` and `examples/go-testcontainers/`).
+2. Update `CHANGELOG.md`, `info.version` in `openapi.yaml` and this README.
+3. Merge into `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. Tag the `testcontainer` module with its path prefix after the main tag exists (it requires `github.com/vadimsemenykv/saboteur vX.Y.Z`): `git tag testcontainer/vX.Y.Z && git push origin testcontainer/vX.Y.Z`.
+5. Build and push the image: `./build-and-push.sh X.Y.Z`.
+6. `gh release create vX.Y.Z --title vX.Y.Z --notes-file notes.md`, where `notes.md` is the version's section of the CHANGELOG.
 
 ---
 

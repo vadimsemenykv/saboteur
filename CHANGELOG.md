@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-13
+
+### Added
+
+- Go client package `github.com/vadimsemenykv/saboteur/client`: public `Rule`, `Match`, `Fault`, `Expiry` and `TrafficEntry` types with the control API's JSON, `New(baseURL, ...Option)` with `WithAPIKey` and `WithHTTPClient`, context-aware `ListRules`, `GetRule`, `CreateRule`, `ReplaceRule`, `PatchRule`, `DeleteRule`, `ResetRules`, `Traffic`, `ClearTraffic` and `Health`, and `*APIError` for non-2xx responses.
+- Module `github.com/vadimsemenykv/saboteur/testcontainer` (own `go.mod`, testcontainers-go v0.45.0): `Run(ctx, ...Option)` starts Saboteur in Docker and waits for `/health`; options `WithImage`, `WithUpstream`, `WithConfigFile`, `WithAPIKey`; `Container` with `ProxyURL`, `ControlURL`, `Client` and `Terminate`. Upstreams on the test host are reached through Testcontainers host port access. Tagged as `testcontainer/vX.Y.Z`.
+- Example `examples/go-testcontainers`: a checkout service whose retry and fallback are tested through Saboteur.
+- README: "Use in Go tests" section and release steps.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -52,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/vadimsemenykv/saboteur/releases/tag/v1.0.3
