@@ -29,6 +29,22 @@ type Match struct {
 	Methods     []string          `json:"methods,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 	QueryParams map[string]string `json:"query_params,omitempty"`
+	Body        *BodyMatch        `json:"body,omitempty"`
+}
+
+// BodyMatch lists request body conditions; all set conditions must hold. The body is
+// read up to proxy.max_match_body_bytes (64 KiB by default); larger bodies do not match.
+type BodyMatch struct {
+	Contains string     `json:"contains,omitempty"` // substring, any Content-Type
+	Regex    string     `json:"regex,omitempty"`    // RE2
+	JSON     *JSONMatch `json:"json,omitempty"`     // JSON bodies only
+}
+
+// JSONMatch compares the scalar at Path ("$.a.b", "$.items[0].id") with Equals, as
+// strings ("true", "42").
+type JSONMatch struct {
+	Path   string `json:"path"`
+	Equals string `json:"equals"`
 }
 
 // Fault types.

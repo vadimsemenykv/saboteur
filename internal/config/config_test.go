@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -190,5 +191,97 @@ func TestExpiry_ActionOrDefault(t *testing.T) {
 	}
 	if got := (&config.ExpiryConfig{Action: "delete"}).ActionOrDefault(); got != "delete" {
 		t.Errorf("want delete, got %s", got)
+	}
+}
+
+func TestBodyMatch_ParsedFromYAML(t *testing.T) {
+	clearEnv(t)
+	p := writeConfig(t, `
+proxy:
+  upstream_url: http://svc
+  max_match_body_bytes: 1024
+rules:
+  - id: card
+    match:
+      path: "/api/payment"
+      methods: [POST]
+      body:
+        contains: "card"
+        regex: "card_[0-9]+"
+        json:
+          path: "$.payment.method"
+          equals: "card"
+  - id: numeric
+    match:
+      body:
+        json: { path: "$.amount", equals: 42 }
+`)
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy.MaxMatchBodyBytes != 1024 {
+		t.Errorf("max_match_body_bytes: %d", cfg.Proxy.MaxMatchBodyBytes)
+	}
+	b := cfg.Rules[0].Match.Body
+	if b == nil || b.Contains != "card" || b.Regex != "card_[0-9]+" || b.JSON.Path != "$.payment.method" || b.JSON.Equals != "card" {
+		t.Errorf("unexpected body match: %+v", b)
+	}
+	if eq := cfg.Rules[1].Match.Body.JSON.Equals; eq != "42" {
+		t.Errorf("YAML number in equals must become \"42\", got %q", eq)
+	}
+}
+
+func TestBodyMatch_DefaultLimit(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("UPSTREAM_URL", "http://svc")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy.MaxMatchBodyBytes != 64*1024 {
+		t.Errorf("default max_match_body_bytes: want 65536, got %d", cfg.Proxy.MaxMatchBodyBytes)
+	}
+}
+
+func TestBodyMatch_InvalidIsLoadError(t *testing.T) {
+	cases := map[string]string{
+		"bad regex":       `regex: "card_[0-9"`,
+		"bad json path":   `json: { path: "payment.method", equals: "x" }`,
+		"wildcard path":   `json: { path: "$.items[*].id", equals: "x" }`,
+		"empty json path": `json: { equals: "x" }`,
+	}
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			p := writeConfig(t, "proxy:\n  upstream_url: http://svc\nrules:\n  - id: r\n    match:\n      body:\n        "+line+"\n")
+			if _, err := config.Load(p); err == nil {
+				t.Errorf("want load error for %s", line)
+			}
+		})
+	}
+}
+
+func TestScalarText_JSON(t *testing.T) {
+	cases := map[string]string{
+		`{"path":"$.a","equals":"card"}`: "card",
+		`{"path":"$.a","equals":42}`:     "42",
+		`{"path":"$.a","equals":4.50}`:   "4.50",
+		`{"path":"$.a","equals":true}`:   "true",
+		`{"path":"$.a","equals":null}`:   "null",
+	}
+	for in, want := range cases {
+		var m config.JSONMatch
+		if err := json.Unmarshal([]byte(in), &m); err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		if string(m.Equals) != want {
+			t.Errorf("%s: want %q, got %q", in, want, m.Equals)
+		}
+	}
+	var m config.JSONMatch
+	if err := json.Unmarshal([]byte(`{"path":"$.a","equals":{"x":1}}`), &m); err == nil {
+		t.Error("object in equals must be rejected")
 	}
 }

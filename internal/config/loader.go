@@ -16,6 +16,7 @@ func Defaults() *Config {
 			TimeoutMs:             30000,
 			MaxIdleConns:          100,
 			HealthCheckIntervalMs: 10000,
+			MaxMatchBodyBytes:     DefaultMaxMatchBodyBytes,
 		},
 		Control: ControlConfig{
 			Port: 8081,
@@ -51,6 +52,9 @@ func Load(path string) (*Config, error) {
 	}
 
 	for _, r := range cfg.Rules {
+		if err := r.Match.Validate(); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+		}
 		if err := r.Expiry.Validate(); err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 		}

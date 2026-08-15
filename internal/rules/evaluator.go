@@ -12,10 +12,14 @@ import (
 // is skipped. after_faults counts only requests the fault is applied to (after the
 // percentage check); the request that uses the last slot still gets the fault and the
 // rule expires right after.
+//
+// match.body is checked only after the cheap checks (path, method, headers, query) pass,
+// and the body is read at most once per request.
 func Evaluate(store *Store, req *http.Request) (*Rule, bool) {
 	now := store.now()
+	var body *requestBody // created lazily: rules without match.body never touch the body
 	for _, e := range store.snapshot() {
-		r := e.rule
+		r := &e.rule
 		if !r.Enabled {
 			continue
 		}
@@ -23,8 +27,16 @@ func Evaluate(store *Store, req *http.Request) (*Rule, bool) {
 			store.expire(r.ID, e.state, ReasonTime)
 			continue
 		}
-		if !Match(r, req) {
+		if !matchRequest(r.Match, req) {
 			continue
+		}
+		if e.body != nil {
+			if body == nil {
+				body = newRequestBody(req, store.maxBodyBytes)
+			}
+			if !e.body.match(body) {
+				continue
+			}
 		}
 		// Percentage check: 100 always fires, 0 never fires.
 		if r.Percentage < 100 && rand.Intn(100) >= r.Percentage {
@@ -38,7 +50,7 @@ func Evaluate(store *Store, req *http.Request) (*Rule, bool) {
 		if last {
 			store.expire(r.ID, e.state, ReasonFaults)
 		}
-		copy := r
+		copy := *r
 		copy.FaultsApplied = e.state.faults.Load()
 		return &copy, true
 	}

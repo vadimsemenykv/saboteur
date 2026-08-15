@@ -1,6 +1,12 @@
 package config
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+
+	"github.com/vadimsemenykv/saboteur/internal/jsonpath"
+)
 
 // Config is the top-level configuration structure.
 type Config struct {
@@ -21,7 +27,13 @@ type ProxyConfig struct {
 	// HealthCheckIntervalMs is the period of the background TCP check of the upstream.
 	// 0 disables the check.
 	HealthCheckIntervalMs int `yaml:"health_check_interval_ms" json:"health_check_interval_ms"`
+	// MaxMatchBodyBytes caps how much of a request body is read for match.body rules.
+	// Larger bodies do not match. <= 0 means the default (64 KiB).
+	MaxMatchBodyBytes int64 `yaml:"max_match_body_bytes" json:"max_match_body_bytes"`
 }
+
+// DefaultMaxMatchBodyBytes is the default of proxy.max_match_body_bytes.
+const DefaultMaxMatchBodyBytes = 64 << 10
 
 // ControlConfig holds settings for the control API server.
 type ControlConfig struct {
@@ -102,6 +114,69 @@ type MatchConfig struct {
 	Methods     []string          `yaml:"methods"      json:"methods,omitempty"`
 	Headers     map[string]string `yaml:"headers"      json:"headers,omitempty"`
 	QueryParams map[string]string `yaml:"query_params" json:"query_params,omitempty"`
+	// Body matches on the request body. It is read only for rules that set it and only
+	// after path, method, header and query checks pass.
+	Body *BodyMatch `yaml:"body,omitempty" json:"body,omitempty"`
+}
+
+// BodyMatch lists request body conditions; all set conditions must hold.
+type BodyMatch struct {
+	// Contains is a substring of the body (any Content-Type).
+	Contains string `yaml:"contains,omitempty" json:"contains,omitempty"`
+	// Regex is an RE2 expression matched against the body.
+	Regex string `yaml:"regex,omitempty" json:"regex,omitempty"`
+	// JSON compares one value of a JSON body.
+	JSON *JSONMatch `yaml:"json,omitempty" json:"json,omitempty"`
+}
+
+// JSONMatch compares the scalar at Path ("$.a.b", "$.items[0].id") with Equals. Scalars
+// are compared as strings, so true and 42 match "true" and "42".
+type JSONMatch struct {
+	Path   string     `yaml:"path"   json:"path"`
+	Equals ScalarText `yaml:"equals" json:"equals"`
+}
+
+// ScalarText is a string that also accepts a JSON number, boolean or null and keeps it
+// as text, so "equals": 42 and "equals": "42" are the same.
+type ScalarText string
+
+// UnmarshalJSON accepts a JSON string or any other scalar.
+func (s *ScalarText) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*s = ScalarText(v)
+		return nil
+	}
+	if len(b) > 0 && (b[0] == '{' || b[0] == '[') {
+		return fmt.Errorf("json.equals must be a scalar, got %s", b)
+	}
+	*s = ScalarText(b)
+	return nil
+}
+
+// Validate checks the match settings that can be wrong at creation time: the body regex
+// must compile and the JSON path must be in the supported subset.
+func (m *MatchConfig) Validate() error {
+	if m == nil || m.Body == nil {
+		return nil
+	}
+	if m.Body.Regex != "" {
+		if _, err := regexp.Compile(m.Body.Regex); err != nil {
+			return fmt.Errorf("match.body.regex: %w", err)
+		}
+	}
+	if j := m.Body.JSON; j != nil {
+		if j.Path == "" {
+			return fmt.Errorf("match.body.json.path is required")
+		}
+		if _, err := jsonpath.Parse(j.Path); err != nil {
+			return fmt.Errorf("match.body.json.path: %w", err)
+		}
+	}
+	return nil
 }
 
 // FaultConfig describes a fault to inject. Fields used depend on Type.

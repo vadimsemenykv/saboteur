@@ -80,6 +80,15 @@ func decodeJSON(r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// validateRule checks the parts of a rule that can be invalid at creation: body regex,
+// JSON path and expiry settings.
+func validateRule(rule rules.Rule) error {
+	if err := rule.Match.Validate(); err != nil {
+		return err
+	}
+	return rule.Expiry.Validate()
+}
+
 // writeStoredRule responds with the rule as stored, including read-only runtime fields
 // (faults_applied, expires_at). Falls back to the given rule if it is already gone.
 func writeStoredRule(w http.ResponseWriter, store *rules.Store, rule rules.Rule, status int) {
@@ -119,7 +128,7 @@ func createRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := rule.Expiry.Validate(); err != nil {
+		if err := validateRule(rule); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -153,7 +162,7 @@ func replaceRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := rule.Expiry.Validate(); err != nil {
+		if err := validateRule(rule); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}

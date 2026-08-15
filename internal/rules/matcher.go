@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // compiledRegexes caches compiled path regexes to avoid recompiling on every request.
@@ -22,11 +24,25 @@ func getRegex(pattern string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-// Match returns true if req satisfies all conditions in rule.Match.
-// An invalid path_regex causes the rule to not match (logged nowhere — caller may warn).
+// Match returns true if req satisfies all conditions in rule.Match, including
+// match.body (the body is read up to 64 KiB and put back for the upstream).
+// An invalid path_regex or body regex causes the rule to not match.
 func Match(rule Rule, req *http.Request) bool {
-	m := rule.Match
+	if !matchRequest(rule.Match, req) {
+		return false
+	}
+	if rule.Match.Body == nil {
+		return true
+	}
+	body, err := compileBody(rule.Match.Body)
+	if err != nil {
+		return false
+	}
+	return body.match(newRequestBody(req, 0))
+}
 
+// matchRequest checks the cheap conditions: path, methods, headers and query params.
+func matchRequest(m config.MatchConfig, req *http.Request) bool {
 	// Path matching — at most one of path/path_prefix/path_regex.
 	switch {
 	case m.Path != "":
