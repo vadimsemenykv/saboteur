@@ -5,20 +5,29 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
-// entry pairs a rule definition with the runtime state of its current activation.
+// entry pairs a rule definition with the runtime state of its current activation and
+// its compiled body matcher (nil when the rule has no match.body).
+//
+// Entries are immutable once stored: every change stores a new *entry (sharing the
+// state when the activation continues). Readers can therefore use the pointers from
+// snapshot without holding the lock.
 type entry struct {
 	rule  Rule
 	state *ruleState
+	body  *bodyMatcher
 }
 
 // Store holds all rules in memory, protected by a read/write mutex.
 type Store struct {
-	mu       sync.RWMutex
-	rules    map[string]*entry
-	now      func() time.Time
-	onExpire func(ExpiryEvent)
+	mu           sync.RWMutex
+	rules        map[string]*entry
+	now          func() time.Time
+	onExpire     func(ExpiryEvent)
+	maxBodyBytes int64
 }
 
 // Option configures a Store.
@@ -29,9 +38,19 @@ func WithClock(now func() time.Time) Option {
 	return func(s *Store) { s.now = now }
 }
 
+// WithMaxMatchBodyBytes sets how much of a request body is read for match.body rules
+// (proxy.max_match_body_bytes). <= 0 keeps the default of 64 KiB.
+func WithMaxMatchBodyBytes(n int64) Option {
+	return func(s *Store) {
+		if n > 0 {
+			s.maxBodyBytes = n
+		}
+	}
+}
+
 // New returns an empty Store.
 func New(opts ...Option) *Store {
-	s := &Store{rules: make(map[string]*entry), now: time.Now}
+	s := &Store{rules: make(map[string]*entry), now: time.Now, maxBodyBytes: config.DefaultMaxMatchBodyBytes}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -66,14 +85,19 @@ func stripRuntime(r Rule) Rule {
 	return r
 }
 
-// Add inserts a rule. Returns an error if the ID already exists.
+// Add inserts a rule. Returns an error if the ID already exists or match.body does not
+// compile.
 func (s *Store) Add(r Rule) error {
+	body, err := compileBody(r.Match.Body)
+	if err != nil {
+		return fmt.Errorf("rule %q: match.body: %w", r.ID, err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.rules[r.ID]; exists {
 		return fmt.Errorf("rule %q already exists", r.ID)
 	}
-	s.rules[r.ID] = &entry{rule: stripRuntime(r), state: newRuleState(s.now())}
+	s.rules[r.ID] = &entry{rule: stripRuntime(r), state: newRuleState(s.now()), body: body}
 	return nil
 }
 
@@ -102,14 +126,15 @@ func (s *Store) List() []Rule {
 	return out
 }
 
-// snapshot returns the entries sorted by ascending priority. Rules are copies; states
-// are shared so that counters stay consistent across concurrent evaluations.
-func (s *Store) snapshot() []entry {
+// snapshot returns the entries sorted by ascending priority. Entries are immutable, so
+// no rule is copied; states are shared so counters stay consistent across concurrent
+// evaluations.
+func (s *Store) snapshot() []*entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]entry, 0, len(s.rules))
+	out := make([]*entry, 0, len(s.rules))
 	for _, e := range s.rules {
-		out = append(out, *e)
+		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].rule.Priority < out[j].rule.Priority
@@ -134,6 +159,10 @@ func (s *Store) CountEnabled() int {
 // The rule keeps its Source. The expiry timer and fault counter restart when the rule
 // goes from disabled to enabled; otherwise they are kept.
 func (s *Store) Update(r Rule) error {
+	body, err := compileBody(r.Match.Body)
+	if err != nil {
+		return fmt.Errorf("rule %q: match.body: %w", r.ID, err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, exists := s.rules[r.ID]
@@ -146,7 +175,7 @@ func (s *Store) Update(r Rule) error {
 	}
 	r = stripRuntime(r)
 	r.Source = e.rule.Source
-	s.rules[r.ID] = &entry{rule: r, state: state}
+	s.rules[r.ID] = &entry{rule: r, state: state, body: body}
 	return nil
 }
 
@@ -188,6 +217,11 @@ func (s *Store) ReplaceConfigRules(rules []Rule) {
 	for i := range rules {
 		r := stripRuntime(rules[i])
 		r.Source = SourceConfig
-		s.rules[r.ID] = &entry{rule: r, state: newRuleState(now)}
+		body, err := compileBody(r.Match.Body)
+		if err != nil {
+			// Config is validated on load; never let a broken body rule match everything.
+			body = &bodyMatcher{invalid: true}
+		}
+		s.rules[r.ID] = &entry{rule: r, state: newRuleState(now), body: body}
 	}
 }

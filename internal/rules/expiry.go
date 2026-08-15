@@ -85,7 +85,9 @@ func (s *Store) expire(id string, st *ruleState, reason string) bool {
 	if action == config.ExpiryActionDelete {
 		delete(s.rules, id)
 	} else {
-		e.rule.Enabled = false
+		disabled := *e // entries are immutable: store a disabled copy
+		disabled.rule.Enabled = false
+		s.rules[id] = &disabled
 	}
 	hook := s.onExpire
 	ev := ExpiryEvent{RuleID: id, Reason: reason, Action: action, At: s.now()}

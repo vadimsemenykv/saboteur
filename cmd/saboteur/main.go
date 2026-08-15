@@ -64,7 +64,7 @@ func main() {
 	slog.SetDefault(logger)
 
 	// Wire dependencies.
-	store := rules.New()
+	store := rules.New(rules.WithMaxMatchBodyBytes(cfg.Proxy.MaxMatchBodyBytes))
 	tlog := traffic.New(cfg.TrafficLog.MaxEntries)
 	broadcaster := traffic.NewBroadcaster()
 	met := metrics.New(prometheus.DefaultRegisterer)
