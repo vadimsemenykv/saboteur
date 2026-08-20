@@ -218,6 +218,13 @@ function matchSummary(m) {
   if (m.path_prefix) parts.push(`prefix=${m.path_prefix}`);
   if (m.path_regex) parts.push(`regex=${m.path_regex}`);
   if (m.methods?.length) parts.push(m.methods.join('|'));
+  if (m.body) {
+    const b = [];
+    if (m.body.contains) b.push(`contains "${m.body.contains}"`);
+    if (m.body.regex) b.push(`~/${m.body.regex}/`);
+    if (m.body.json) b.push(`${m.body.json.path} = ${m.body.json.equals}`);
+    parts.push(`body ${b.join(' & ') || '(any)'}`);
+  }
   return parts.length ? parts.join(', ') : '(all)';
 }
 
