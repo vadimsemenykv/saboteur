@@ -7,6 +7,7 @@ proxy:
   timeout_ms: 30000                      # max wait for upstream response headers; timeout -> 504
   max_idle_conns: 100                     # idle keep-alive connections to upstream
   health_check_interval_ms: 10000         # background TCP check of upstream; 0 disables
+  max_match_body_bytes: 65536             # body read limit for match.body rules
 
 control:
   port: 8081                # CONTROL_PORT
@@ -61,3 +62,19 @@ rules:
       after_ms: 300000      # 5 minutes after creation or enabling
       after_faults: 200     # or after 200 applied faults
       action: disable       # disable | delete
+
+  - id: "example-card-payments"
+    enabled: false
+    priority: 30
+    description: "503 only for card payments (matches on the JSON body)"
+    match:
+      path: "/api/payment"
+      methods: [POST]
+      body:
+        json:
+          path: "$.payment.method"
+          equals: "card"
+    percentage: 100
+    fault:
+      type: error
+      status_code: 503

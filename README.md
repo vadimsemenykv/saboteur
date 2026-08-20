@@ -162,6 +162,7 @@ All settings can be provided via YAML file or environment variables.
 | `proxy.timeout_ms` | — | `30000` | Max wait for upstream response headers. On timeout the proxy returns `504`. `0` disables |
 | `proxy.max_idle_conns` | — | `100` | Max idle keep-alive connections to upstream (total and per host) |
 | `proxy.health_check_interval_ms` | — | `10000` | Background TCP check of the upstream for `fault_proxy_upstream_healthy`. `0` disables |
+| `proxy.max_match_body_bytes` | — | `65536` | How much of a request body is read for `match.body` rules. Larger bodies don't match. `0` = default |
 | `control.port` | `CONTROL_PORT` | `8081` | Control API + UI port |
 | `control.bind` | `CONTROL_BIND` | `0.0.0.0` | Control bind address |
 | `control.api_key` | `API_KEY` | *(none)* | If set, require `X-API-Key` header on control API |
@@ -298,6 +299,32 @@ rules:
 | `methods` | HTTP methods (empty = all) |
 | `headers` | All listed headers must match |
 | `query_params` | All listed query params must match |
+| `body` | Request body conditions, see below |
+
+### Body matching
+
+A rule can fire only for requests with a particular body, for example only card payments:
+
+```yaml
+match:
+  path: "/api/payment"
+  methods: [POST]
+  body:
+    contains: "card"         # substring, any Content-Type
+    regex: "card_[0-9]+"     # RE2 on the body
+    json:                    # JSON bodies only
+      path: "$.payment.method"
+      equals: "card"
+```
+
+- All conditions in `body` must hold, like the other `match` fields.
+- The body is read only for rules with `body`, and only after the cheap checks (path, method, headers, query) pass. Rules without `body` never touch it.
+- At most `proxy.max_match_body_bytes` (default 64 KiB) are read. If the body is larger, the rule does not match and the request continues to the next rules and the upstream.
+- The upstream receives the body byte for byte: the part that was read is put back in front of the rest of the stream.
+- A request with `Content-Encoding: gzip` is decompressed for matching; the upstream gets the original compressed body.
+- `json.path` supports `$.a.b` and `$.items[0].id` — no filters or wildcards. Scalars are compared as strings, so `true` and `42` match `equals: "true"` and `equals: 42`. `json` applies to bodies with a JSON `Content-Type` (`application/json`, `application/*+json`) or no `Content-Type`.
+- Invalid JSON or a missing path: the rule does not match, no error.
+- `regex` and `json.path` are checked when the rule is created: an invalid one is a `400` from the API and an error when loading the config.
 
 ---
 

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-02-03
+
+### Added
+
+- Body matching (closes #1): `match.body` with `contains` (substring), `regex` (RE2) and `json` (`path` + `equals`). All conditions must hold. The body is read only for rules with `body`, after the path, method, header and query checks, at most once per request.
+- `proxy.max_match_body_bytes` (default 64 KiB): larger bodies do not match and the request continues.
+- gzip request bodies (`Content-Encoding: gzip`) are decoded for matching; the upstream still receives the original bytes.
+- JSON path subset without dependencies: `$.a.b`, `$.items[0].id`. Scalars are compared as strings (`true`, `42`).
+- `BodyMatch` and `JSONMatch` in the Go client.
+- Web UI shows body conditions in the rule's match summary.
+
+### Changed
+
+- Invalid body `regex` or `json.path` is rejected with `400` by the API and is a config load error.
+- Rule evaluation no longer copies every rule per request; rules without `match.body` evaluate about twice as fast.
+
 ## [1.2.0] - 2027-01-13
 
 ### Added
@@ -61,7 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/vadimsemenykv/saboteur/releases/tag/v1.0.3
