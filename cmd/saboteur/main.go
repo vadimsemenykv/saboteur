@@ -18,6 +18,7 @@ import (
 	"github.com/vadimsemenykv/saboteur/internal/metrics"
 	"github.com/vadimsemenykv/saboteur/internal/proxy"
 	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/scenarios"
 	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
@@ -69,11 +70,13 @@ func main() {
 	broadcaster := traffic.NewBroadcaster()
 	met := metrics.New(prometheus.DefaultRegisterer)
 
-	// Load config-file rules.
+	// Load config-file rules and scenarios.
 	if err := loadConfigRules(cfg, store); err != nil {
 		slog.Error("failed to load config rules", "err", err)
 		os.Exit(1)
 	}
+	scenarioStore := scenarios.New(store)
+	scenarioStore.ReplaceConfig(configScenarios(cfg))
 	met.SetActiveRules(float64(store.CountEnabled()))
 
 	// Build servers.
@@ -83,7 +86,8 @@ func main() {
 		Handler: proxyHandler,
 	}
 
-	controlSrv := control.New(cfg, store, tlog, broadcaster, met, control.WithVersion(version))
+	controlSrv := control.New(cfg, store, tlog, broadcaster, met,
+		control.WithVersion(version), control.WithScenarios(scenarioStore))
 
 	// Background tasks: upstream TCP health check and rule expiry ticker.
 	bgCtx, stopBackground := context.WithCancel(context.Background())
@@ -133,8 +137,9 @@ func main() {
 			}
 			newRules := configRules(newCfg)
 			store.ReplaceConfigRules(newRules)
+			scenarioStore.ReplaceConfig(configScenarios(newCfg))
 			met.SetActiveRules(float64(store.CountEnabled()))
-			slog.Info("config reloaded", "rules", len(newRules))
+			slog.Info("config reloaded", "rules", len(newRules), "scenarios", len(newCfg.Scenarios))
 
 		default: // SIGTERM or SIGINT
 			slog.Info("shutdown signal received", "signal", sig)
@@ -153,6 +158,15 @@ func main() {
 func loadConfigRules(cfg *config.Config, store *rules.Store) error {
 	store.ReplaceConfigRules(configRules(cfg))
 	return nil
+}
+
+// configScenarios converts the scenarios of a loaded config.
+func configScenarios(cfg *config.Config) []scenarios.Scenario {
+	out := make([]scenarios.Scenario, 0, len(cfg.Scenarios))
+	for _, sc := range cfg.Scenarios {
+		out = append(out, scenarios.Scenario{ID: sc.ID, Description: sc.Description, Rules: sc.Rules})
+	}
+	return out
 }
 
 // configRules converts the rules of a loaded config into store rules.

@@ -14,6 +14,7 @@ type Config struct {
 	Control    ControlConfig    `yaml:"control"     json:"control"`
 	TrafficLog TrafficLogConfig `yaml:"traffic_log" json:"traffic_log"`
 	Rules      []RuleConfig     `yaml:"rules"       json:"rules"`
+	Scenarios  []ScenarioConfig `yaml:"scenarios"   json:"scenarios,omitempty"`
 	LogLevel   string           `yaml:"log_level"   json:"log_level"`
 	LogFormat  string           `yaml:"log_format"  json:"log_format"`
 }
@@ -58,6 +59,13 @@ type RuleConfig struct {
 	Fault       FaultConfig `yaml:"fault"       json:"fault"`
 	// Expiry optionally disables or deletes the rule after a time or a number of faults.
 	Expiry *ExpiryConfig `yaml:"expiry,omitempty" json:"expiry,omitempty"`
+}
+
+// ScenarioConfig is a named set of rules that can be activated and deactivated together.
+type ScenarioConfig struct {
+	ID          string   `yaml:"id"          json:"id"`
+	Description string   `yaml:"description" json:"description,omitempty"`
+	Rules       []string `yaml:"rules"       json:"rules"`
 }
 
 // Expiry actions.

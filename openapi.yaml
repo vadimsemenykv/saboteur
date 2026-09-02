@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Saboteur Control API
   description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
-  version: "1.3.0"
+  version: "1.4.0"
 
 servers:
   - url: http://localhost:8081
@@ -282,6 +282,36 @@ components:
         error:
           type: string
 
+    Scenario:
+      type: object
+      required: [id, rules]
+      description: A named set of rules that are switched on and off together. A rule can be in several scenarios.
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        rules:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Rule IDs. Every rule must exist when the scenario is created or replaced (400 otherwise).
+        source:
+          type: string
+          enum: [config, runtime]
+          readOnly: true
+        active:
+          type: boolean
+          readOnly: true
+          description: True when every rule of the scenario exists and is enabled.
+        missing_rules:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: Referenced rules that were deleted after the scenario was created.
+
     Config:
       type: object
       description: Effective configuration (config file + environment overrides).
@@ -324,6 +354,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Rule'
+        scenarios:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              description:
+                type: string
+              rules:
+                type: array
+                items:
+                  type: string
         log_level:
           type: string
         log_format:
@@ -500,6 +543,151 @@ paths:
       responses:
         "204":
           description: Deleted
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios:
+    get:
+      summary: List scenarios
+      responses:
+        "200":
+          description: Scenarios sorted by ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Scenario'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a scenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Scenario'
+      responses:
+        "201":
+          description: Scenario created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "409":
+          description: Scenario ID already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/scenarios/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a scenario
+      responses:
+        "200":
+          description: Scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Replace a scenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Scenario'
+      responses:
+        "200":
+          description: Updated scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+    delete:
+      summary: Delete a scenario (its rules are not touched)
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios/{id}/activate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: exclusive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Also disable every rule that is not in the scenario.
+    post:
+      summary: Enable the scenario's rules
+      description: >
+        Enables every rule of the scenario (restarting the expiry timer of rules that were
+        disabled). Other rules are not touched unless exclusive=true.
+      responses:
+        "200":
+          description: Scenario after activation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios/{id}/deactivate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Disable the scenario's rules (other rules are not touched)
+      responses:
+        "200":
+          description: Scenario after deactivation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "404":

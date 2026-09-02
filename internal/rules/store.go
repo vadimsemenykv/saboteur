@@ -225,3 +225,72 @@ func (s *Store) ReplaceConfigRules(rules []Rule) {
 		s.rules[r.ID] = &entry{rule: r, state: newRuleState(now), body: body}
 	}
 }
+
+// withEnabled returns a copy of e with Enabled set, restarting the activation state when
+// the rule goes from disabled to enabled. Caller holds s.mu.
+func (s *Store) withEnabled(e *entry, enabled bool) *entry {
+	if e.rule.Enabled == enabled {
+		return e
+	}
+	c := *e
+	c.rule.Enabled = enabled
+	if enabled {
+		c.state = newRuleState(s.now())
+	}
+	return &c
+}
+
+// SetEnabled enables or disables the given rules in one step and returns the IDs that
+// do not exist. Enabling a disabled rule restarts its expiry timer and counter.
+func (s *Store) SetEnabled(ids []string, enabled bool) (missing []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		e, ok := s.rules[id]
+		if !ok {
+			missing = append(missing, id)
+			continue
+		}
+		s.rules[id] = s.withEnabled(e, enabled)
+	}
+	return missing
+}
+
+// EnableOnly enables the given rules and disables every other rule in one step. It
+// returns the IDs that do not exist.
+func (s *Store) EnableOnly(ids []string) (missing []string) {
+	keep := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		keep[id] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := s.rules[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	for id, e := range s.rules {
+		s.rules[id] = s.withEnabled(e, keep[id])
+	}
+	return missing
+}
+
+// EnabledStatus reports whether every given rule exists and is enabled, and lists the
+// IDs that do not exist.
+func (s *Store) EnabledStatus(ids []string) (allEnabled bool, missing []string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	allEnabled = len(ids) > 0
+	for _, id := range ids {
+		e, ok := s.rules[id]
+		switch {
+		case !ok:
+			missing = append(missing, id)
+			allEnabled = false
+		case !e.rule.Enabled:
+			allEnabled = false
+		}
+	}
+	return allEnabled, missing
+}
