@@ -7,6 +7,7 @@ import (
 	"github.com/vadimsemenykv/saboteur/internal/config"
 	"github.com/vadimsemenykv/saboteur/internal/metrics"
 	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/scenarios"
 	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
@@ -14,12 +15,19 @@ import (
 type Option func(*options)
 
 type options struct {
-	version string
+	version   string
+	scenarios *scenarios.Store
 }
 
 // WithVersion sets the version reported by GET /health.
 func WithVersion(v string) Option {
 	return func(o *options) { o.version = v }
+}
+
+// WithScenarios sets the scenario store (needed to reload config scenarios on SIGHUP).
+// Without it the router keeps its own empty store.
+func WithScenarios(sc *scenarios.Store) Option {
+	return func(o *options) { o.scenarios = sc }
 }
 
 func buildOptions(opts []Option) options {

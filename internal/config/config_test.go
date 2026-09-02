@@ -285,3 +285,31 @@ func TestScalarText_JSON(t *testing.T) {
 		t.Error("object in equals must be rejected")
 	}
 }
+
+func TestScenarios_ParsedAndValidated(t *testing.T) {
+	clearEnv(t)
+	base := "proxy:\n  upstream_url: http://svc\nrules:\n  - id: payment-errors\n    fault: { type: error }\n  - id: catalog-latency\n    fault: { type: latency }\n"
+	p := writeConfig(t, base+`scenarios:
+  - id: payment-outage
+    description: "Payment provider down, catalog slow"
+    rules: [payment-errors, catalog-latency]
+`)
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Scenarios) != 1 || cfg.Scenarios[0].ID != "payment-outage" || len(cfg.Scenarios[0].Rules) != 2 {
+		t.Errorf("unexpected scenarios: %+v", cfg.Scenarios)
+	}
+
+	for name, sc := range map[string]string{
+		"unknown rule": "scenarios:\n  - id: s\n    rules: [nope]\n",
+		"no rules":     "scenarios:\n  - id: s\n    rules: []\n",
+		"no id":        "scenarios:\n  - rules: [payment-errors]\n",
+		"duplicate id": "scenarios:\n  - id: s\n    rules: [payment-errors]\n  - id: s\n    rules: [catalog-latency]\n",
+	} {
+		if _, err := config.Load(writeConfig(t, base+sc)); err == nil {
+			t.Errorf("%s: want load error", name)
+		}
+	}
+}
