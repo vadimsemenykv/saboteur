@@ -21,6 +21,7 @@ import (
 	"github.com/vadimsemenykv/saboteur/internal/control"
 	"github.com/vadimsemenykv/saboteur/internal/metrics"
 	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/scenarios"
 	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
@@ -104,6 +105,7 @@ func TestJSONShapeMatchesServer(t *testing.T) {
 	assertSameShape(t, "Fault", config.FaultConfig{}, client.Fault{})
 	assertSameShape(t, "Expiry", config.ExpiryConfig{}, client.Expiry{})
 	assertSameShape(t, "TrafficEntry", traffic.Entry{}, client.TrafficEntry{})
+	assertSameShape(t, "Scenario", scenarios.Scenario{}, client.Scenario{})
 }
 
 // TestEndToEnd_AgainstControlRouter runs every client method against the real control
