@@ -154,3 +154,16 @@ type Health struct {
 	Status  string `json:"status"`
 	Version string `json:"version,omitempty"`
 }
+
+// Scenario is a named set of rules switched on and off together.
+type Scenario struct {
+	ID          string   `json:"id"`
+	Description string   `json:"description,omitempty"`
+	Rules       []string `json:"rules"`
+	Source      string   `json:"source"` // read-only: "config" or "runtime"
+
+	// Active is read-only: true when every rule of the scenario exists and is enabled.
+	Active bool `json:"active"`
+	// MissingRules is read-only: referenced rules that no longer exist.
+	MissingRules []string `json:"missing_rules,omitempty"`
+}
