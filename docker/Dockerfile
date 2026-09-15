@@ -7,11 +7,14 @@ RUN go mod download
 
 COPY . .
 
-# Version baked into the binary (saboteur --version, GET /health).
+# Version baked into the binaries (saboteur --version, GET /health, saboteur-cli version).
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /saboteur ./cmd/saboteur
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X main.version=${VERSION}" \
+    -o /saboteur-cli ./cmd/saboteur-cli
 
 # ===== Final stage =====
 FROM scratch
@@ -19,8 +22,11 @@ FROM scratch
 # Copy CA certificates for TLS upstream connections.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
-# Copy binary.
+# Copy binaries. saboteur-cli sits next to the server so `docker exec <container>
+# saboteur-cli rules list` works ("/" is on PATH).
 COPY --from=build /saboteur /saboteur
+COPY --from=build /saboteur-cli /saboteur-cli
+ENV PATH=/usr/local/bin:/usr/bin:/bin:/
 
 # Non-root UID (nobody).
 USER 65534
