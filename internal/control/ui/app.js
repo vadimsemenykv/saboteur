@@ -123,6 +123,51 @@ let allRules = [];
 async function loadRules() {
   allRules = await api('GET', '/api/rules') || [];
   renderRules();
+  await loadScenarios();
+}
+
+// ===== Scenarios =====
+let allScenarios = [];
+
+async function loadScenarios() {
+  const list = await api('GET', '/api/scenarios');
+  allScenarios = Array.isArray(list) ? list : [];
+  renderScenarios();
+  renderActiveScenarios();
+}
+
+function renderActiveScenarios() {
+  const el = document.getElementById('active-scenarios');
+  const active = allScenarios.filter(s => s.active);
+  el.innerHTML = active.map(s => `<span class="badge badge-red" title="${s.description || ''}">▶ ${s.id}</span>`).join('');
+}
+
+function renderScenarios() {
+  const tbody = document.getElementById('scenarios-tbody');
+  if (!tbody) return;
+  if (!allScenarios.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">No scenarios.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = allScenarios.map(s => `
+    <tr>
+      <td>${s.id}</td>
+      <td>${s.active ? '<span class="badge badge-green">active</span>' : '<span class="badge badge-gray">inactive</span>'}</td>
+      <td>${s.rules.join(', ')}${s.missing_rules?.length ? ` <span class="badge badge-red">missing: ${s.missing_rules.join(', ')}</span>` : ''}</td>
+      <td>${s.description || ''}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'activate')">Activate</button>
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'activate', true)">Exclusive</button>
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'deactivate')">Deactivate</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function scenarioAction(id, action, exclusive) {
+  const q = exclusive ? '?exclusive=true' : '';
+  await api('POST', `/api/scenarios/${encodeURIComponent(id)}/${action}${q}`);
+  await loadRules();
+  loadDashboardCounts();
 }
 
 function renderRules() {
@@ -436,4 +481,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   navigate('dashboard');
   loadDashboardCounts();
+  loadScenarios();
+  setInterval(loadScenarios, 5000); // keep the header in sync with API/CLI changes
 });

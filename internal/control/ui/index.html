@@ -10,6 +10,7 @@
 <div id="app">
   <nav>
     <span class="brand">⚡ Saboteur</span>
+    <span id="active-scenarios" class="active-scenarios" title="Active scenarios"></span>
     <a href="#" data-page="dashboard" class="active">Dashboard</a>
     <a href="#" data-page="rules">Rules</a>
     <a href="#" data-page="traffic">Traffic</a>
@@ -66,6 +67,23 @@
           <button class="btn btn-primary" onclick="openAddModal()">+ Add Rule</button>
         </div>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="section-header">
+          <h2>Scenarios</h2>
+          <span style="font-size:12px;color:var(--text-muted)">Activate turns on all rules of a scenario · Exclusive also turns off every other rule</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>ID</th><th>Active</th><th>Rules</th><th>Description</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="scenarios-tbody">
+              <tr><td colspan="5" class="empty">No scenarios.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <div class="table-wrap">
           <table>
