@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-03-03
+
+### Added
+
+- Scenarios: named sets of rules (`scenarios:` in the config, reloaded on SIGHUP). API `GET`/`POST /api/scenarios`, `GET`/`PUT`/`DELETE /api/scenarios/{id}`, `POST /api/scenarios/{id}/activate[?exclusive=true]` and `/deactivate`. A scenario is `active` when all its rules are enabled; unknown rules are a `400`.
+- `saboteur-cli` (`cmd/saboteur-cli`): `rules list|get|add|apply|enable|disable|delete|reset`, `scenarios list|activate|deactivate`, `traffic tail`. `--addr`/`--api-key` or `SABOTEUR_ADDR`/`SABOTEUR_API_KEY`, `-o table|json`, exit codes 0/1/2. Shipped in the Docker image for `docker exec`.
+- Go client: scenario methods and `StreamTraffic` for the SSE stream.
+- Web UI: active scenarios in the header, scenario list with Activate / Exclusive / Deactivate on the Rules page.
+
 ## [1.3.0] - 2027-02-03
 
 ### Added
@@ -77,7 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.0.3...v1.1.0

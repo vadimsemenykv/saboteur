@@ -78,3 +78,11 @@ rules:
     fault:
       type: error
       status_code: 503
+
+# Scenarios switch several rules on or off together:
+#   saboteur-cli scenarios activate checkout-outage [--exclusive]
+# They must reference rules defined in this file.
+scenarios:
+  - id: "checkout-outage"
+    description: "Card payments fail and checkout expires on its own"
+    rules: ["example-card-payments", "example-expiring"]

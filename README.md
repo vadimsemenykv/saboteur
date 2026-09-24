@@ -24,6 +24,7 @@ Images are multi-arch (`linux/amd64`, `linux/arm64`) and tagged `vX.Y.Z` and `la
 
 ```bash
 go install github.com/vadimsemenykv/saboteur/cmd/saboteur@latest
+go install github.com/vadimsemenykv/saboteur/cmd/saboteur-cli@latest   # command-line client
 ```
 
 ### Build from source
@@ -368,6 +369,59 @@ curl -X POST http://localhost:8081/api/rules \
 
 ---
 
+## Scenarios
+
+A scenario is a named set of rules that you switch on and off with one call. A rule can belong to several scenarios.
+
+```yaml
+scenarios:
+  - id: payment-outage
+    description: "Payment provider down, catalog slow"
+    rules: [payment-errors, catalog-latency]
+```
+
+- `POST /api/scenarios/{id}/activate` enables the scenario's rules; `/deactivate` disables them. Rules outside the scenario are not touched.
+- `activate?exclusive=true` also disables every rule outside the scenario (config rules included).
+- A scenario is `active` when all its rules are enabled. The flag is in the API response and in the web UI header.
+- CRUD: `GET`/`POST /api/scenarios`, `GET`/`PUT`/`DELETE /api/scenarios/{id}`. Referencing a rule that does not exist is a `400`. If a rule is deleted later, the scenario lists it in `missing_rules` and is not active.
+- Scenarios in the config file must reference rules from the same file and are reloaded on SIGHUP, like config rules.
+- Activating enables rules that were disabled, which restarts their expiry timer and counter.
+
+```bash
+curl -X POST "http://localhost:8081/api/scenarios/payment-outage/activate?exclusive=true"
+curl -X POST http://localhost:8081/api/scenarios/payment-outage/deactivate
+```
+
+---
+
+## CLI: saboteur-cli
+
+`saboteur-cli` manages a running Saboteur without curl. It is in the Docker image next to the server:
+
+```bash
+docker exec <container> saboteur-cli rules list
+```
+
+```bash
+saboteur-cli rules list | get <id> | apply -f rules.yaml | enable <id> | disable <id> | delete <id> | reset
+saboteur-cli rules add --path /api/pay --method POST --fault error --status 503 --pct 20
+saboteur-cli scenarios list | activate <id> [--exclusive] | deactivate <id>
+saboteur-cli traffic tail [--faults-only]
+```
+
+| | |
+|---|---|
+| Address | `--addr` or `SABOTEUR_ADDR` (default `http://localhost:8081`) |
+| API key | `--api-key` or `SABOTEUR_API_KEY`; falls back to `API_KEY`, so it works inside the Saboteur container |
+| Output | `-o table` (default) or `-o json`; `traffic tail -o json` prints one JSON object per line |
+| Exit codes | `0` success, `1` API or network error, `2` invalid arguments |
+
+- `rules add` also takes `--id`, `--path-prefix`, `--body`, `--latency-ms`, `--priority`, `--description`, `--disabled`, `--expire-after 5m`, `--expire-faults N` and `--expire-action disable|delete`. Without `--id` an ID like `cli-1a2b3c4d` is generated; error faults default to status 503.
+- `rules apply -f FILE` creates or replaces every rule (and scenario) in a YAML or JSON file — a list of rules or a mapping with `rules:` and `scenarios:`, so a config file works too. `-f -` reads stdin. Unknown keys are rejected.
+- `traffic tail` follows the SSE stream `/api/traffic/stream` until Ctrl-C (exit code 0).
+
+---
+
 ## Control API Overview
 
 Base URL: `http://localhost:8081`
@@ -383,6 +437,13 @@ Base URL: `http://localhost:8081`
 | PATCH | `/api/rules/{id}` | Update fields (enabled, priority, percentage). Enabling restarts the expiry timer and counter |
 | DELETE | `/api/rules/{id}` | Delete rule |
 | POST | `/api/rules/reset` | Delete all runtime rules (preserves config-file rules) |
+| GET | `/api/scenarios` | List scenarios (with read-only `active`) |
+| POST | `/api/scenarios` | Create scenario |
+| GET | `/api/scenarios/{id}` | Get scenario |
+| PUT | `/api/scenarios/{id}` | Replace scenario |
+| DELETE | `/api/scenarios/{id}` | Delete scenario (rules are kept) |
+| POST | `/api/scenarios/{id}/activate` | Enable the scenario's rules (`?exclusive=true` disables all others) |
+| POST | `/api/scenarios/{id}/deactivate` | Disable the scenario's rules |
 | GET | `/api/traffic` | Traffic log (`?limit=100&path_filter=&fault_only=true`) |
 | DELETE | `/api/traffic` | Clear traffic log |
 | GET | `/api/traffic/stream` | SSE stream of live traffic and `rule_expired` events |
@@ -429,7 +490,7 @@ Send `SIGHUP` to reload the config file without restarting:
 kill -HUP $(pgrep saboteur)
 ```
 
-Config-file rules are replaced atomically, with fresh expiry timers and counters. Config rules that expired (disabled or deleted) come back as written in the file. Runtime rules (created via API) are preserved.
+Config-file rules and scenarios are replaced atomically, with fresh expiry timers and counters. Config rules that expired (disabled or deleted) come back as written in the file. Runtime rules (created via API) are preserved.
 
 ---
 
@@ -453,6 +514,7 @@ Available at `http://localhost:8081/metrics`.
 
 ```bash
 go build -o saboteur ./cmd/saboteur
+go build -o saboteur-cli ./cmd/saboteur-cli
 UPSTREAM_URL=http://localhost:3000 ./saboteur
 ```
 
