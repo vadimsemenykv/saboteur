@@ -59,6 +59,61 @@ type RuleConfig struct {
 	Fault       FaultConfig `yaml:"fault"       json:"fault"`
 	// Expiry optionally disables or deletes the rule after a time or a number of faults.
 	Expiry *ExpiryConfig `yaml:"expiry,omitempty" json:"expiry,omitempty"`
+	// Activation optionally delays the fault and ramps its percentage up over time.
+	Activation *ActivationConfig `yaml:"activation,omitempty" json:"activation,omitempty"`
+}
+
+// ActivationConfig makes a fault start late and grow, like a degrading service. The state
+// restarts when the rule is enabled and on every PUT or PATCH.
+type ActivationConfig struct {
+	// AfterMatches lets the first N requests that match the rule pass clean (counted
+	// before the percentage check).
+	AfterMatches int64 `yaml:"after_matches,omitempty" json:"after_matches,omitempty"`
+	// Ramp grows the fault percentage linearly. While set, the rule's percentage is ignored.
+	Ramp *RampConfig `yaml:"ramp,omitempty" json:"ramp,omitempty"`
+}
+
+// RampConfig grows the percentage from FromPercentage to ToPercentage over OverMs, then
+// holds ToPercentage. It starts after AfterMatches, or right away without it.
+type RampConfig struct {
+	FromPercentage int   `yaml:"from_percentage" json:"from_percentage"`
+	ToPercentage   int   `yaml:"to_percentage"   json:"to_percentage"`
+	OverMs         int64 `yaml:"over_ms"         json:"over_ms"`
+}
+
+// Validate checks the activation settings. A nil ActivationConfig is valid.
+func (a *ActivationConfig) Validate() error {
+	if a == nil {
+		return nil
+	}
+	if a.AfterMatches < 0 {
+		return fmt.Errorf("activation.after_matches must be >= 0, got %d", a.AfterMatches)
+	}
+	if r := a.Ramp; r != nil {
+		if r.FromPercentage < 0 || r.FromPercentage > 100 || r.ToPercentage < 0 || r.ToPercentage > 100 {
+			return fmt.Errorf("activation.ramp percentages must be between 0 and 100")
+		}
+		if r.OverMs < 0 {
+			return fmt.Errorf("activation.ramp.over_ms must be >= 0, got %d", r.OverMs)
+		}
+	}
+	return nil
+}
+
+// Body corruption of compressed responses.
+const (
+	CompressedRaw     = "raw"
+	CompressedDecoded = "decoded"
+)
+
+// ValidateFault checks fault settings that have a fixed set of values.
+func ValidateFault(f FaultConfig) error {
+	switch f.Compressed {
+	case "", CompressedRaw, CompressedDecoded:
+	default:
+		return fmt.Errorf("fault.compressed must be %q or %q, got %q", CompressedRaw, CompressedDecoded, f.Compressed)
+	}
+	return nil
 }
 
 // ScenarioConfig is a named set of rules that can be activated and deactivated together.
@@ -210,6 +265,9 @@ type FaultConfig struct {
 
 	// body_corrupt
 	TruncateBytes int `yaml:"truncate_bytes,omitempty" json:"truncate_bytes,omitempty"`
+	// Compressed is "raw" (default: corrupt the bytes as sent, compressed or not) or
+	// "decoded" (gunzip a gzip response, corrupt it, gzip it again).
+	Compressed string `yaml:"compressed,omitempty" json:"compressed,omitempty"`
 
 	// throttle
 	BytesPerSecond int `yaml:"bytes_per_second,omitempty" json:"bytes_per_second,omitempty"`

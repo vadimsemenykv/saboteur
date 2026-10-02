@@ -38,8 +38,14 @@ func Evaluate(store *Store, req *http.Request) (*Rule, bool) {
 				continue
 			}
 		}
-		// Percentage check: 100 always fires, 0 never fires.
-		if r.Percentage < 100 && rand.Intn(100) >= r.Percentage {
+		// Percentage check: 100 always fires, 0 never fires. With activation, the first
+		// after_matches requests pass clean and a ramp replaces the percentage.
+		if r.Activation != nil {
+			pct := e.act.percentFor(r.Activation, r.Percentage, now)
+			if pct < 100 && (pct <= 0 || rand.Float64()*100 >= pct) {
+				continue
+			}
+		} else if r.Percentage < 100 && rand.Intn(100) >= r.Percentage {
 			continue
 		}
 		ok, last := e.state.claim(r.Expiry)

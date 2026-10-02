@@ -313,3 +313,42 @@ func TestScenarios_ParsedAndValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestActivationAndCompressed_ParsedAndValidated(t *testing.T) {
+	clearEnv(t)
+	p := writeConfig(t, `
+proxy: { upstream_url: http://svc }
+rules:
+  - id: degrade
+    percentage: 100
+    fault: { type: body_corrupt, mode: truncate, truncate_bytes: 10, compressed: decoded }
+    activation:
+      after_matches: 50
+      ramp:
+        from_percentage: 0
+        to_percentage: 50
+        over_ms: 60000
+`)
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Rules[0].Activation
+	if a == nil || a.AfterMatches != 50 || a.Ramp == nil || a.Ramp.ToPercentage != 50 || a.Ramp.OverMs != 60000 {
+		t.Errorf("unexpected activation %+v", a)
+	}
+	if cfg.Rules[0].Fault.Compressed != "decoded" {
+		t.Errorf("compressed: %q", cfg.Rules[0].Fault.Compressed)
+	}
+	for _, bad := range []string{
+		"    activation: { after_matches: -1 }\n",
+		"    activation: { ramp: { from_percentage: 0, to_percentage: 120, over_ms: 1 } }\n",
+	} {
+		if _, err := config.Load(writeConfig(t, "proxy: { upstream_url: http://svc }\nrules:\n  - id: r\n    fault: { type: error }\n"+bad)); err == nil {
+			t.Errorf("want load error for %q", bad)
+		}
+	}
+	if _, err := config.Load(writeConfig(t, "proxy: { upstream_url: http://svc }\nrules:\n  - id: r\n    fault: { type: body_corrupt, compressed: zip }\n")); err == nil {
+		t.Error("want load error for compressed: zip")
+	}
+}

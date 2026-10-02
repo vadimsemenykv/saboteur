@@ -13,11 +13,33 @@ type Rule struct {
 	Percentage  int     `json:"percentage"`
 	Fault       Fault   `json:"fault"`
 	Expiry      *Expiry `json:"expiry,omitempty"`
+	// Activation delays the fault and ramps it up; while Ramp is set, Percentage is ignored.
+	Activation *Activation `json:"activation,omitempty"`
 
 	// FaultsApplied is read-only: faults applied since the rule was created or last enabled.
 	FaultsApplied int64 `json:"faults_applied"`
 	// ExpiresAt is read-only: when the rule expires by Expiry.AfterMs (enabled rules only).
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// EffectivePercentage is read-only: the percentage applied right now (activation
+	// and ramp included).
+	EffectivePercentage float64 `json:"effective_percentage"`
+}
+
+// Activation makes a fault start late and grow. Its state restarts when the rule is
+// enabled, replaced or patched.
+type Activation struct {
+	// AfterMatches lets the first N matching requests pass clean (counted before the
+	// percentage check).
+	AfterMatches int64 `json:"after_matches,omitempty"`
+	Ramp         *Ramp `json:"ramp,omitempty"`
+}
+
+// Ramp grows the percentage linearly from FromPercentage to ToPercentage over OverMs,
+// then holds ToPercentage.
+type Ramp struct {
+	FromPercentage int   `json:"from_percentage"`
+	ToPercentage   int   `json:"to_percentage"`
+	OverMs         int64 `json:"over_ms"`
 }
 
 // Match lists the request conditions of a rule. All set fields must match; unset fields
@@ -80,11 +102,18 @@ type Fault struct {
 	AfterBytes int `json:"after_bytes,omitempty"`
 
 	// body_corrupt
-	TruncateBytes int `json:"truncate_bytes,omitempty"`
+	TruncateBytes int    `json:"truncate_bytes,omitempty"`
+	Compressed    string `json:"compressed,omitempty"` // CompressedRaw (default) or CompressedDecoded
 
 	// throttle
 	BytesPerSecond int `json:"bytes_per_second,omitempty"`
 }
+
+// body_corrupt handling of gzip responses.
+const (
+	CompressedRaw     = "raw"     // corrupt the bytes as sent
+	CompressedDecoded = "decoded" // gunzip, corrupt, gzip again
+)
 
 // Expiry actions.
 const (
