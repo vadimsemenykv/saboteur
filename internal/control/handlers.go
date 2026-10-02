@@ -101,6 +101,12 @@ func validateRule(rule rules.Rule) error {
 	if err := rule.Match.Validate(); err != nil {
 		return err
 	}
+	if err := rule.Activation.Validate(); err != nil {
+		return err
+	}
+	if err := config.ValidateFault(rule.Fault); err != nil {
+		return err
+	}
 	return rule.Expiry.Validate()
 }
 

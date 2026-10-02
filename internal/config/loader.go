@@ -61,6 +61,12 @@ func Load(path string) (*Config, error) {
 		if err := r.Expiry.Validate(); err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
 		}
+		if err := r.Activation.Validate(); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+		}
+		if err := ValidateFault(r.Fault); err != nil {
+			return nil, fmt.Errorf("rule %q: %w", r.ID, err)
+		}
 	}
 
 	return cfg, nil

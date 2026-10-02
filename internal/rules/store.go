@@ -19,6 +19,7 @@ type entry struct {
 	rule  Rule
 	state *ruleState
 	body  *bodyMatcher
+	act   *activationState
 }
 
 // Store holds all rules in memory, protected by a read/write mutex.
@@ -66,8 +67,9 @@ func (s *Store) SetExpiryHook(fn func(ExpiryEvent)) {
 }
 
 // view returns a copy of the rule with its read-only runtime fields filled in.
-func (e *entry) view() Rule {
+func (e *entry) view(now time.Time) Rule {
 	r := e.rule
+	r.EffectivePercentage = e.act.current(r.Activation, r.Percentage, now)
 	r.FaultsApplied = e.state.faults.Load()
 	r.ExpiresAt = nil
 	if r.Enabled {
@@ -82,6 +84,7 @@ func (e *entry) view() Rule {
 func stripRuntime(r Rule) Rule {
 	r.FaultsApplied = 0
 	r.ExpiresAt = nil
+	r.EffectivePercentage = 0
 	return r
 }
 
@@ -97,7 +100,8 @@ func (s *Store) Add(r Rule) error {
 	if _, exists := s.rules[r.ID]; exists {
 		return fmt.Errorf("rule %q already exists", r.ID)
 	}
-	s.rules[r.ID] = &entry{rule: stripRuntime(r), state: newRuleState(s.now()), body: body}
+	now := s.now()
+	s.rules[r.ID] = &entry{rule: stripRuntime(r), state: newRuleState(now), body: body, act: newActivationState(now)}
 	return nil
 }
 
@@ -109,7 +113,7 @@ func (s *Store) Get(id string) (Rule, bool) {
 	if !ok {
 		return Rule{}, false
 	}
-	return e.view(), true
+	return e.view(s.now()), true
 }
 
 // List returns all rules sorted by ascending priority.
@@ -117,8 +121,9 @@ func (s *Store) List() []Rule {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Rule, 0, len(s.rules))
+	now := s.now()
 	for _, e := range s.rules {
-		out = append(out, e.view())
+		out = append(out, e.view(now))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Priority < out[j].Priority
@@ -155,9 +160,10 @@ func (s *Store) CountEnabled() int {
 	return n
 }
 
-// Update replaces an existing rule. Returns an error if the ID does not exist.
-// The rule keeps its Source. The expiry timer and fault counter restart when the rule
-// goes from disabled to enabled; otherwise they are kept.
+// Update replaces an existing rule (PUT and PATCH). Returns an error if the ID does not
+// exist. The rule keeps its Source. The activation state (after_matches, ramp) always
+// restarts. The expiry timer and fault counter restart when the rule goes from disabled
+// to enabled; otherwise they are kept.
 func (s *Store) Update(r Rule) error {
 	body, err := compileBody(r.Match.Body)
 	if err != nil {
@@ -175,7 +181,7 @@ func (s *Store) Update(r Rule) error {
 	}
 	r = stripRuntime(r)
 	r.Source = e.rule.Source
-	s.rules[r.ID] = &entry{rule: r, state: state, body: body}
+	s.rules[r.ID] = &entry{rule: r, state: state, body: body, act: newActivationState(s.now())}
 	return nil
 }
 
@@ -222,7 +228,7 @@ func (s *Store) ReplaceConfigRules(rules []Rule) {
 			// Config is validated on load; never let a broken body rule match everything.
 			body = &bodyMatcher{invalid: true}
 		}
-		s.rules[r.ID] = &entry{rule: r, state: newRuleState(now), body: body}
+		s.rules[r.ID] = &entry{rule: r, state: newRuleState(now), body: body, act: newActivationState(now)}
 	}
 }
 
@@ -235,7 +241,9 @@ func (s *Store) withEnabled(e *entry, enabled bool) *entry {
 	c := *e
 	c.rule.Enabled = enabled
 	if enabled {
-		c.state = newRuleState(s.now())
+		now := s.now()
+		c.state = newRuleState(now)
+		c.act = newActivationState(now)
 	}
 	return &c
 }
