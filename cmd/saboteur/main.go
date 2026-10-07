@@ -177,7 +177,7 @@ func configRules(cfg *config.Config) []rules.Rule {
 			ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
 			Description: rc.Description, Source: rules.SourceConfig,
 			Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
-			Expiry: rc.Expiry,
+			Expiry: rc.Expiry, Activation: rc.Activation,
 		})
 	}
 	return rs
