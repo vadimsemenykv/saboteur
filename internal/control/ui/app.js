@@ -187,13 +187,24 @@ function renderRules() {
       </td>
       <td>${matchSummary(r.match)}</td>
       <td><span class="badge badge-blue">${r.fault.type}</span></td>
-      <td>${r.percentage}%</td>
+      <td>${pctCell(r)}</td>
       <td>${expiryCell(r)}</td>
       <td>
         <button class="btn btn-outline" style="padding:4px 8px" onclick="openEditModal('${r.id}')">Edit</button>
         <button class="btn btn-danger" style="padding:4px 8px" onclick="deleteRule('${r.id}')">Del</button>
       </td>
     </tr>`).join('');
+}
+
+// % column: the effective percentage, plus activation details when set.
+function pctCell(r) {
+  const a = r.activation;
+  if (!a) return `${r.percentage}%`;
+  const eff = Math.round((r.effective_percentage ?? r.percentage) * 10) / 10;
+  const lines = [`<b>${eff}%</b>`];
+  if (a.ramp) lines.push(`<span class="muted">ramp ${a.ramp.from_percentage}→${a.ramp.to_percentage}% over ${fmtDuration(a.ramp.over_ms)}</span>`);
+  if (a.after_matches) lines.push(`<span class="muted">after ${a.after_matches} matches</span>`);
+  return `<div class="expiry">${lines.join('<br>')}</div>`;
 }
 
 // Expiry column: remaining time (live countdown) and applied faults.
@@ -226,6 +237,7 @@ function fmtRemaining(ms) {
 
 // Tick countdowns every second; reload rules once a countdown runs out.
 let expiryReloadPending = false;
+let rampTick = 0;
 setInterval(() => {
   let due = false;
   document.querySelectorAll('[data-expires-at]').forEach(el => {
@@ -233,6 +245,10 @@ setInterval(() => {
     el.textContent = fmtRemaining(left);
     if (left <= 0) due = true;
   });
+  // Ramping rules change their effective percentage over time: refresh every 2 s.
+  rampTick = (rampTick + 1) % 2;
+  const rulesPage = document.getElementById('page-rules').classList.contains('active');
+  if (rulesPage && rampTick === 0 && allRules.some(r => r.enabled && r.activation)) loadRules();
   if (due && !expiryReloadPending) {
     expiryReloadPending = true;
     setTimeout(async () => { await loadRules(); expiryReloadPending = false; }, 1200);
