@@ -242,7 +242,15 @@ fault:
   type: body_corrupt
   mode: json_invalid  # empty | random_bytes | json_invalid | truncate
   truncate_bytes: 100 # for truncate mode
+  compressed: raw     # raw (default) | decoded
 ```
+
+`compressed` controls gzip responses (`Content-Encoding: gzip`):
+
+- `raw` (default) corrupts the bytes as sent, so a gzip body becomes broken gzip.
+- `decoded` decompresses the body, corrupts the content per `mode` and compresses it again, so the client gets valid gzip with corrupted content.
+
+In every mode `Content-Length` matches the new body.
 
 ### Header Injection
 
@@ -369,6 +377,31 @@ curl -X POST http://localhost:8081/api/rules \
 
 ---
 
+## Gradual degradation
+
+A fault can start late and grow, like a real service that degrades:
+
+```yaml
+rules:
+  - id: payment-degradation
+    match: { path: "/api/payment" }
+    fault: { type: error, status_code: 503 }
+    activation:
+      after_matches: 50      # the first 50 matching requests pass clean
+      ramp:
+        from_percentage: 0
+        to_percentage: 50
+        over_ms: 60000       # over one minute the percentage grows from 0 to 50
+```
+
+- `after_matches` counts requests that match the rule's `match`, before the percentage check.
+- `ramp` starts after `after_matches`, or right away without it. The percentage grows linearly and then holds at `to_percentage`.
+- **While `ramp` is set, the rule's `percentage` is ignored.**
+- The state restarts when the rule is enabled and on every `PUT` or `PATCH` of the rule.
+- `GET /api/rules/{id}` shows the current `effective_percentage` (also on `GET /api/rules`, for every rule); the web UI shows it in the `%` column.
+
+---
+
 ## Scenarios
 
 A scenario is a named set of rules that you switch on and off with one call. A rule can belong to several scenarios.
@@ -430,7 +463,7 @@ Base URL: `http://localhost:8081`
 |--------|------|-------------|
 | GET | `/health` | Health check, returns `status` and `version` |
 | GET | `/metrics` | Prometheus metrics |
-| GET | `/api/rules` | List all rules (with read-only `faults_applied`, `expires_at`) |
+| GET | `/api/rules` | List all rules (with read-only `faults_applied`, `expires_at`, `effective_percentage`) |
 | POST | `/api/rules` | Create rule |
 | GET | `/api/rules/{id}` | Get rule |
 | PUT | `/api/rules/{id}` | Replace rule |

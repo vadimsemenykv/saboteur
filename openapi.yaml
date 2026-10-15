@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Saboteur Control API
   description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
-  version: "1.4.0"
+  version: "1.5.0"
 
 servers:
   - url: http://localhost:8081
@@ -151,6 +151,13 @@ components:
         truncate_bytes:
           type: integer
           description: Number of bytes to keep (truncate mode).
+        compressed:
+          type: string
+          enum: [raw, decoded]
+          default: raw
+          description: >
+            body_corrupt on gzip responses. raw corrupts the bytes as sent; decoded gunzips,
+            corrupts and gzips again. Content-Length always matches the new body.
         bytes_per_second:
           type: integer
           description: Throttle rate in bytes per second.
@@ -177,6 +184,41 @@ components:
           enum: [disable, delete]
           default: disable
           description: disable keeps the rule but turns it off; delete removes it.
+
+    ActivationConfig:
+      type: object
+      description: >
+        Gradual degradation. The state restarts when the rule is enabled and on every PUT
+        or PATCH.
+      properties:
+        after_matches:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The first N requests matching the rule pass clean (counted before the percentage check).
+        ramp:
+          $ref: '#/components/schemas/RampConfig'
+
+    RampConfig:
+      type: object
+      description: >
+        Grows the percentage linearly from from_percentage to to_percentage over over_ms,
+        then holds to_percentage. Starts after after_matches, or right away. While set,
+        the rule's percentage is ignored.
+      required: [from_percentage, to_percentage, over_ms]
+      properties:
+        from_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        to_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        over_ms:
+          type: integer
+          format: int64
+          minimum: 0
 
     Rule:
       type: object
@@ -205,6 +247,14 @@ components:
           $ref: '#/components/schemas/FaultConfig'
         expiry:
           $ref: '#/components/schemas/ExpiryConfig'
+        activation:
+          $ref: '#/components/schemas/ActivationConfig'
+        effective_percentage:
+          type: number
+          readOnly: true
+          description: >
+            Percentage applied right now: 0 during after_matches, the ramp value while a
+            ramp is set, otherwise percentage.
         faults_applied:
           type: integer
           format: int64
@@ -510,7 +560,9 @@ paths:
 
     patch:
       summary: Partially update a rule (enabled, priority, percentage)
-      description: Setting enabled from false to true restarts the expiry timer and the faults_applied counter.
+      description: >
+        Setting enabled from false to true restarts the expiry timer and the faults_applied
+        counter. Any PATCH restarts the activation state (after_matches, ramp).
       requestBody:
         required: true
         content:
