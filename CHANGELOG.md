@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2027-04-07
+
+### Added
+
+- Gradual degradation: `activation.after_matches` lets the first N matching requests pass clean, `activation.ramp` (`from_percentage`, `to_percentage`, `over_ms`) grows the percentage linearly and then holds it. While a ramp is set, the rule's `percentage` is ignored. The state restarts on enable and on every `PUT`/`PATCH`.
+- Read-only `effective_percentage` on rules in the API; the web UI shows it with the ramp settings.
+- `body_corrupt.compressed: raw | decoded`. `decoded` gunzips a gzip response, corrupts it and gzips it again; `raw` (default) keeps the previous behaviour.
+- `Activation`, `Ramp`, `EffectivePercentage` and `Fault.Compressed` in the Go client.
+
+### Fixed
+
+- `body_corrupt` kept the upstream's `Content-Length` header, so clients received fewer bytes than announced (`unexpected EOF`). `Content-Length` now matches the new body in every mode.
+
 ## [1.4.0] - 2027-03-03
 
 ### Added
@@ -86,7 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.1.0...v1.2.0

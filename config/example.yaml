@@ -79,6 +79,24 @@ rules:
       type: error
       status_code: 503
 
+  - id: "example-degradation"
+    enabled: false
+    priority: 60
+    description: "Catalog degrades: clean for 50 requests, then 0 -> 50% over a minute"
+    match:
+      path_prefix: "/api/catalog"
+    fault:
+      type: body_corrupt
+      mode: truncate
+      truncate_bytes: 64
+      compressed: decoded   # raw | decoded (gunzip, corrupt, gzip again)
+    activation:
+      after_matches: 50
+      ramp:
+        from_percentage: 0
+        to_percentage: 50
+        over_ms: 60000      # percentage is ignored while a ramp is set
+
 # Scenarios switch several rules on or off together:
 #   saboteur-cli scenarios activate checkout-outage [--exclusive]
 # They must reference rules defined in this file.
