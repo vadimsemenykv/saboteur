@@ -15,6 +15,7 @@ type Config struct {
 	TrafficLog TrafficLogConfig `yaml:"traffic_log" json:"traffic_log"`
 	Rules      []RuleConfig     `yaml:"rules"       json:"rules"`
 	Scenarios  []ScenarioConfig `yaml:"scenarios"   json:"scenarios,omitempty"`
+	Telemetry  TelemetryConfig  `yaml:"telemetry"   json:"telemetry"`
 	LogLevel   string           `yaml:"log_level"   json:"log_level"`
 	LogFormat  string           `yaml:"log_format"  json:"log_format"`
 }
@@ -35,6 +36,14 @@ type ProxyConfig struct {
 
 // DefaultMaxMatchBodyBytes is the default of proxy.max_match_body_bytes.
 const DefaultMaxMatchBodyBytes = 64 << 10
+
+// TelemetryConfig holds OpenTelemetry settings. Tracing is off unless an OTLP endpoint
+// is set here or through the standard OTEL_EXPORTER_OTLP_* environment variables.
+type TelemetryConfig struct {
+	// OTLPEndpoint is the OTLP collector URL, e.g. "http://otel-collector:4318" for
+	// http/protobuf or "http://otel-collector:4317" for grpc (OTEL_EXPORTER_OTLP_PROTOCOL).
+	OTLPEndpoint string `yaml:"otlp_endpoint" json:"otlp_endpoint,omitempty"`
+}
 
 // ControlConfig holds settings for the control API server.
 type ControlConfig struct {
