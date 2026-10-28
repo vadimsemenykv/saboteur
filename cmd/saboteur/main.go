@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
 
 	"github.com/vadimsemenykv/saboteur/internal/config"
 	"github.com/vadimsemenykv/saboteur/internal/control"
@@ -19,6 +20,7 @@ import (
 	"github.com/vadimsemenykv/saboteur/internal/proxy"
 	"github.com/vadimsemenykv/saboteur/internal/rules"
 	"github.com/vadimsemenykv/saboteur/internal/scenarios"
+	"github.com/vadimsemenykv/saboteur/internal/telemetry"
 	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
@@ -79,8 +81,21 @@ func main() {
 	scenarioStore.ReplaceConfig(configScenarios(cfg))
 	met.SetActiveRules(float64(store.CountEnabled()))
 
+	// OpenTelemetry tracing: off unless an OTLP endpoint is configured.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { slog.Warn("opentelemetry", "err", err) }))
+	tel, err := telemetry.New(context.Background(), cfg.Telemetry, version, os.Getenv)
+	if err != nil {
+		slog.Error("failed to set up tracing", "err", err)
+		os.Exit(1)
+	}
+	var proxyOpts []proxy.Option
+	if tel != nil {
+		proxyOpts = append(proxyOpts, proxy.WithTracerProvider(tel.TracerProvider))
+		slog.Info("tracing enabled", "protocol", tel.Protocol, "endpoint", tel.Endpoint)
+	}
+
 	// Build servers.
-	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met))
+	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met, proxyOpts...))
 	proxySrv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Proxy.Port),
 		Handler: proxyHandler,
@@ -148,6 +163,11 @@ func main() {
 			defer cancel()
 			proxySrv.Shutdown(ctx)   //nolint:errcheck
 			controlSrv.Shutdown(ctx) //nolint:errcheck
+			if tel != nil {
+				if err := tel.TracerProvider.Shutdown(ctx); err != nil { // flush spans
+					slog.Warn("tracing shutdown", "err", err)
+				}
+			}
 			slog.Info("shutdown complete")
 			return
 		}

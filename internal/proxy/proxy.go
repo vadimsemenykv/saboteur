@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/vadimsemenykv/saboteur/internal/config"
 	"github.com/vadimsemenykv/saboteur/internal/faults"
@@ -32,11 +33,13 @@ func New(
 	tlog *traffic.Log,
 	broadcaster *traffic.Broadcaster,
 	met *metrics.Metrics,
+	opts ...Option,
 ) http.Handler {
 	upstreamURL, err := url.Parse(cfg.Proxy.UpstreamURL)
 	if err != nil {
 		panic(fmt.Sprintf("proxy: invalid upstream URL %q: %v", cfg.Proxy.UpstreamURL, err))
 	}
+	o := buildOptions(opts)
 
 	// baseTransport is shared across all per-request proxies.
 	baseProxy := httputil.NewSingleHostReverseProxy(upstreamURL)
@@ -46,12 +49,25 @@ func New(
 		start := time.Now()
 		entryID := uuid.New().String()
 
+		// Tracing (only when a tracer is configured): continue the client's trace and
+		// end the span with the outcome of the request.
+		var rt *requestTrace
+		if o.tracer != nil {
+			r, rt = o.startSpan(r)
+			defer rt.end()
+		}
+
 		// Evaluate rules.
 		matchedRule, hasRule := rules.Evaluate(store, r)
 
 		var faultType string
 		if hasRule {
 			faultType = matchedRule.Fault.Type
+		}
+		var injected time.Duration // latency added by a latency fault
+		if rt != nil {
+			rt.rule = matchedRule
+			defer func() { rt.injected = injected }()
 		}
 
 		// --- Pre-forward faults ---
@@ -60,11 +76,14 @@ func New(
 			switch fc.Type {
 			case "latency":
 				if fc.ApplyTo == "request" || fc.ApplyTo == "" {
+					t0 := time.Now()
 					faults.ApplyLatency(fc)
+					injected += time.Since(t0)
 				}
 			case "error":
 				rw := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
 				faults.ApplyError(rw, fc)
+				rt.setStatus(rw.code)
 				recordEntry(tlog, broadcaster, met, entryID, r, matchedRule, rw.code, rw.written, start, nil, nil, faultType)
 				return
 			case "abort":
@@ -83,9 +102,18 @@ func New(
 		}
 
 		// --- Forward to upstream ---
+		director := baseProxy.Director
+		if rt != nil {
+			// Pass this span to the upstream as the parent (W3C traceparent).
+			director = func(out *http.Request) {
+				baseProxy.Director(out)
+				o.propagator.Inject(out.Context(), propagation.HeaderCarrier(out.Header))
+			}
+		}
+		var responseLatency time.Duration
 		// Create a per-request ReverseProxy to avoid a data race on ModifyResponse.
 		rp := &httputil.ReverseProxy{
-			Director:  baseProxy.Director,
+			Director:  director,
 			Transport: baseTransport,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				// A client that went away is not an upstream failure.
@@ -107,7 +135,9 @@ func New(
 					switch fc.Type {
 					case "latency":
 						if fc.ApplyTo == "response" {
+							t0 := time.Now()
 							faults.ApplyLatency(fc)
+							responseLatency = time.Since(t0)
 						}
 					case "body_corrupt":
 						faults.ApplyBodyCorrupt(resp, fc)
@@ -126,8 +156,14 @@ func New(
 		rw := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
 		upstreamStart := time.Now()
 		rp.ServeHTTP(rw, r)
-		upstreamMs := time.Since(upstreamStart).Milliseconds()
+		injected += responseLatency
+		// Upstream time only: injected response latency is not the upstream's.
+		upstreamMs := (time.Since(upstreamStart) - responseLatency).Milliseconds()
 		upstreamStatus := rw.code
+		if rt != nil {
+			rt.setStatus(rw.code)
+			rt.upstreamMs = &upstreamMs
+		}
 
 		recordEntry(tlog, broadcaster, met, entryID, r, matchedRule, rw.code, rw.written, start, &upstreamStatus, &upstreamMs, faultType)
 	})
