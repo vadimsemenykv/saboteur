@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-05-12
+
+### Added
+
+- OpenTelemetry tracing, off by default. Enabled by `OTEL_EXPORTER_OTLP_ENDPOINT` (and the other standard `OTEL_*` variables) or `telemetry.otlp_endpoint` in the config. OTLP over HTTP or gRPC, chosen with `OTEL_EXPORTER_OTLP_PROTOCOL`.
+- A server span per proxied request. The client's W3C `traceparent` is continued and passed on to the upstream. Attributes `saboteur.rule_id`, `saboteur.fault_type`, `saboteur.fault_applied`, `saboteur.injected_latency_ms`, `saboteur.upstream_latency_ms` and the standard HTTP semantic-convention attributes.
+
+### Fixed
+
+- `upstream_latency_ms` in the traffic log and `fault_proxy_upstream_duration_ms` included latency injected by a `latency` fault with `apply_to: response`. They now cover the upstream only, as documented.
+
 ## [1.5.0] - 2027-04-07
 
 ### Added
@@ -99,7 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.2.0...v1.3.0

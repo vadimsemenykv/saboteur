@@ -17,6 +17,12 @@ control:
 traffic_log:
   max_entries: 1000         # TRAFFIC_LOG_SIZE
 
+# OpenTelemetry tracing is off unless an OTLP endpoint is set here or in
+# OTEL_EXPORTER_OTLP_ENDPOINT (the environment wins). OTEL_EXPORTER_OTLP_PROTOCOL
+# picks grpc or http/protobuf (default).
+# telemetry:
+#   otlp_endpoint: "http://otel-collector:4318"
+
 # log_level: info           # debug | info | warn | error  (LOG_LEVEL)
 # log_format: json          # json | text                   (LOG_FORMAT)
 

@@ -168,6 +168,7 @@ All settings can be provided via YAML file or environment variables.
 | `control.bind` | `CONTROL_BIND` | `0.0.0.0` | Control bind address |
 | `control.api_key` | `API_KEY` | *(none)* | If set, require `X-API-Key` header on control API |
 | `traffic_log.max_entries` | `TRAFFIC_LOG_SIZE` | `1000` | Ring-buffer size |
+| `telemetry.otlp_endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(none)* | OTLP collector for tracing; tracing is off when unset. See [OpenTelemetry](#opentelemetry) |
 | `log_level` | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `log_format` | `LOG_FORMAT` | `json` | `json` / `text` |
 
@@ -536,10 +537,36 @@ Available at `http://localhost:8081/metrics`.
 | `fault_proxy_requests_total` | method, path_pattern, status_code, fault_type | Total proxied requests |
 | `fault_proxy_faults_total` | rule_id, fault_type | Requests where a fault was injected |
 | `fault_proxy_request_duration_ms` | quantile | End-to-end latency (includes injected latency) |
-| `fault_proxy_upstream_duration_ms` | quantile | Upstream-only latency |
+| `fault_proxy_upstream_duration_ms` | quantile | Upstream-only latency (injected latency excluded) |
 | `fault_proxy_rules_active` | — | Number of enabled rules. Updated at startup, on SIGHUP and after every rule change via the API |
 | `fault_proxy_upstream_healthy` | — | `1` after any upstream HTTP response or a successful TCP check, `0` after a transport error or a failed TCP check |
 | `fault_proxy_rules_expired_total` | reason | Rules that expired, by `time` or `faults` |
+
+---
+
+## OpenTelemetry
+
+Every request through Saboteur can show up in your traces together with the fault applied to it. Tracing is **off by default**.
+
+Turn it on with the standard OpenTelemetry environment variables or in the config:
+
+```bash
+docker run -p 8080:8080 -p 8081:8081 \
+  -e UPSTREAM_URL=http://my-service:3000 \
+  -e OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+  vadymsemeniuk/saboteur
+```
+
+```yaml
+telemetry:
+  otlp_endpoint: "http://otel-collector:4318"   # base URL, like OTEL_EXPORTER_OTLP_ENDPOINT
+```
+
+- Export is OTLP over HTTP (`http/protobuf`, default, port 4318) or gRPC (port 4317). Pick it with `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` (or `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`).
+- The environment wins over the config file. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` (default `saboteur`), `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER` and the other standard variables are honoured. `OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER=none` keep tracing off.
+- One server span per proxied request, named after the HTTP method. A W3C `traceparent` from the client is continued, and the proxy span is passed to the upstream as its parent. With tracing off, the client's trace headers pass through unchanged and the proxy does no tracing work.
+- Span attributes: `saboteur.rule_id`, `saboteur.fault_type`, `saboteur.fault_applied`, `saboteur.injected_latency_ms`, `saboteur.upstream_latency_ms`, plus the standard HTTP attributes (`http.request.method`, `url.path`, `url.scheme`, `http.response.status_code`, `server.address`, `server.port`, `client.address`, `user_agent.original`, `network.protocol.version`). 5xx responses and dropped connections (`abort`, `timeout`) mark the span as an error.
+- Spans are batched and flushed on shutdown (SIGTERM).
 
 ---
 
