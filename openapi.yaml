@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Saboteur Control API
   description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
-  version: "1.5.0"
+  version: "1.6.0"
 
 servers:
   - url: http://localhost:8081
@@ -310,6 +310,7 @@ components:
         upstream_latency_ms:
           type: integer
           nullable: true
+          description: Time spent on the upstream; injected response latency is not included.
         bytes_sent:
           type: integer
         event:
@@ -404,6 +405,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Rule'
+        telemetry:
+          type: object
+          properties:
+            otlp_endpoint:
+              type: string
+              description: OTLP collector base URL; tracing is off when empty (and no OTEL_EXPORTER_OTLP_ENDPOINT).
         scenarios:
           type: array
           items:
