@@ -1,11 +1,15 @@
 package traffic
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 )
+
+// EventRuleExpired is the Event of a log entry that records a rule expiry.
+const EventRuleExpired = "rule_expired"
 
 // FaultDetail holds a summary of the fault that was applied, if any.
 type FaultDetail struct {
@@ -28,6 +32,28 @@ type Entry struct {
 	TotalLatencyMs    int64        `json:"total_latency_ms"`
 	UpstreamLatencyMs *int64       `json:"upstream_latency_ms,omitempty"`
 	BytesSent         int64        `json:"bytes_sent"`
+
+	// Event is empty for proxied requests and names the event for other entries
+	// (EventRuleExpired). RuleID and Reason describe the event.
+	Event  string `json:"event,omitempty"`
+	RuleID string `json:"rule_id,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// MarshalJSON writes event entries in a compact form (id, timestamp, event, rule_id,
+// reason). Request entries keep their usual shape.
+func (e Entry) MarshalJSON() ([]byte, error) {
+	if e.Event != "" {
+		return json.Marshal(struct {
+			ID        string    `json:"id"`
+			Timestamp time.Time `json:"timestamp"`
+			Event     string    `json:"event"`
+			RuleID    string    `json:"rule_id,omitempty"`
+			Reason    string    `json:"reason,omitempty"`
+		}{e.ID, e.Timestamp, e.Event, e.RuleID, e.Reason})
+	}
+	type plain Entry // drops the MarshalJSON method
+	return json.Marshal(plain(e))
 }
 
 // Log is a fixed-capacity ring-buffer of traffic entries.

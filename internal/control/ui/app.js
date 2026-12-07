@@ -41,8 +41,9 @@ async function startSSE() {
 
   // Seed counters and feed from historical data before SSE starts.
   const history = await api('GET', '/api/traffic?limit=200') || [];
-  totalReqs = history.length;
-  totalFaults = history.filter(e => e.fault_applied).length;
+  const requests = history.filter(e => !e.event);
+  totalReqs = requests.length;
+  totalFaults = requests.filter(e => e.fault_applied).length;
   document.getElementById('sum-requests').textContent = totalReqs;
   document.getElementById('sum-faults').textContent = totalFaults;
 
@@ -58,8 +59,24 @@ async function startSSE() {
     recentFeed.unshift(entry);
     if (recentFeed.length > MAX_FEED) recentFeed.pop();
     renderFeed();
-    updateSummaryCounters(entry);
+    if (entry.event) {
+      onTrafficEvent(entry);
+    } else {
+      updateSummaryCounters(entry);
+    }
   };
+}
+
+// Non-request entries (e.g. rule_expired) refresh rule state instead of counters.
+function onTrafficEvent(entry) {
+  if (entry.event !== 'rule_expired') return;
+  loadDashboardCounts();
+  if (document.getElementById('page-rules').classList.contains('active')) loadRules();
+}
+
+function eventText(e) {
+  if (e.event === 'rule_expired') return `rule <b>${e.rule_id}</b> expired (${e.reason})`;
+  return e.event;
 }
 
 let totalReqs = 0, totalFaults = 0;
@@ -72,7 +89,11 @@ function updateSummaryCounters(entry) {
 
 function renderFeed() {
   const tbody = document.getElementById('feed-tbody');
-  tbody.innerHTML = recentFeed.map(e => `
+  tbody.innerHTML = recentFeed.map(e => e.event ? `
+    <tr class="event-row">
+      <td>${fmtTime(e.timestamp)}</td>
+      <td colspan="5">${eventText(e)}</td>
+    </tr>` : `
     <tr>
       <td>${fmtTime(e.timestamp)}</td>
       <td><span class="badge badge-blue">${e.method}</span></td>
@@ -102,12 +123,57 @@ let allRules = [];
 async function loadRules() {
   allRules = await api('GET', '/api/rules') || [];
   renderRules();
+  await loadScenarios();
+}
+
+// ===== Scenarios =====
+let allScenarios = [];
+
+async function loadScenarios() {
+  const list = await api('GET', '/api/scenarios');
+  allScenarios = Array.isArray(list) ? list : [];
+  renderScenarios();
+  renderActiveScenarios();
+}
+
+function renderActiveScenarios() {
+  const el = document.getElementById('active-scenarios');
+  const active = allScenarios.filter(s => s.active);
+  el.innerHTML = active.map(s => `<span class="badge badge-red" title="${s.description || ''}">▶ ${s.id}</span>`).join('');
+}
+
+function renderScenarios() {
+  const tbody = document.getElementById('scenarios-tbody');
+  if (!tbody) return;
+  if (!allScenarios.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">No scenarios.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = allScenarios.map(s => `
+    <tr>
+      <td>${s.id}</td>
+      <td>${s.active ? '<span class="badge badge-green">active</span>' : '<span class="badge badge-gray">inactive</span>'}</td>
+      <td>${s.rules.join(', ')}${s.missing_rules?.length ? ` <span class="badge badge-red">missing: ${s.missing_rules.join(', ')}</span>` : ''}</td>
+      <td>${s.description || ''}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'activate')">Activate</button>
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'activate', true)">Exclusive</button>
+        <button class="btn btn-outline" style="padding:4px 8px" onclick="scenarioAction('${s.id}', 'deactivate')">Deactivate</button>
+      </td>
+    </tr>`).join('');
+}
+
+async function scenarioAction(id, action, exclusive) {
+  const q = exclusive ? '?exclusive=true' : '';
+  await api('POST', `/api/scenarios/${encodeURIComponent(id)}/${action}${q}`);
+  await loadRules();
+  loadDashboardCounts();
 }
 
 function renderRules() {
   const tbody = document.getElementById('rules-tbody');
   if (!allRules.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty">No rules defined.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">No rules defined.</td></tr>';
     return;
   }
   tbody.innerHTML = allRules.map(r => `
@@ -121,13 +187,73 @@ function renderRules() {
       </td>
       <td>${matchSummary(r.match)}</td>
       <td><span class="badge badge-blue">${r.fault.type}</span></td>
-      <td>${r.percentage}%</td>
+      <td>${pctCell(r)}</td>
+      <td>${expiryCell(r)}</td>
       <td>
         <button class="btn btn-outline" style="padding:4px 8px" onclick="openEditModal('${r.id}')">Edit</button>
         <button class="btn btn-danger" style="padding:4px 8px" onclick="deleteRule('${r.id}')">Del</button>
       </td>
     </tr>`).join('');
 }
+
+// % column: the effective percentage, plus activation details when set.
+function pctCell(r) {
+  const a = r.activation;
+  if (!a) return `${r.percentage}%`;
+  const eff = Math.round((r.effective_percentage ?? r.percentage) * 10) / 10;
+  const lines = [`<b>${eff}%</b>`];
+  if (a.ramp) lines.push(`<span class="muted">ramp ${a.ramp.from_percentage}→${a.ramp.to_percentage}% over ${fmtDuration(a.ramp.over_ms)}</span>`);
+  if (a.after_matches) lines.push(`<span class="muted">after ${a.after_matches} matches</span>`);
+  return `<div class="expiry">${lines.join('<br>')}</div>`;
+}
+
+// Expiry column: remaining time (live countdown) and applied faults.
+function expiryCell(r) {
+  const faults = r.faults_applied || 0;
+  const limit = r.expiry?.after_faults;
+  const faultsText = limit ? `${faults} / ${limit} faults` : `${faults} fault${faults === 1 ? '' : 's'}`;
+  const lines = [];
+  if (r.expires_at && r.enabled) {
+    lines.push(`<span data-expires-at="${r.expires_at}">${fmtRemaining(new Date(r.expires_at) - Date.now())}</span>`);
+  } else if (r.expiry?.after_ms) {
+    lines.push(`<span class="muted">${fmtDuration(r.expiry.after_ms)} after enable</span>`);
+  }
+  lines.push(`<span class="${r.expiry ? '' : 'muted'}">${faultsText}</span>`);
+  if (r.expiry) lines.push(`<span class="muted">then ${r.expiry.action || 'disable'}</span>`);
+  return `<div class="expiry">${lines.join('<br>')}</div>`;
+}
+
+function fmtDuration(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h) return `${h}h ${m}m ${sec}s`;
+  if (m) return `${m}m ${sec}s`;
+  return `${sec}s`;
+}
+
+function fmtRemaining(ms) {
+  return ms > 0 ? `${fmtDuration(ms)} left` : 'expiring…';
+}
+
+// Tick countdowns every second; reload rules once a countdown runs out.
+let expiryReloadPending = false;
+let rampTick = 0;
+setInterval(() => {
+  let due = false;
+  document.querySelectorAll('[data-expires-at]').forEach(el => {
+    const left = new Date(el.dataset.expiresAt) - Date.now();
+    el.textContent = fmtRemaining(left);
+    if (left <= 0) due = true;
+  });
+  // Ramping rules change their effective percentage over time: refresh every 2 s.
+  rampTick = (rampTick + 1) % 2;
+  const rulesPage = document.getElementById('page-rules').classList.contains('active');
+  if (rulesPage && rampTick === 0 && allRules.some(r => r.enabled && r.activation)) loadRules();
+  if (due && !expiryReloadPending) {
+    expiryReloadPending = true;
+    setTimeout(async () => { await loadRules(); expiryReloadPending = false; }, 1200);
+  }
+}, 1000);
 
 async function toggleRule(id, enabled) {
   await api('PATCH', `/api/rules/${id}`, { enabled });
@@ -153,6 +279,13 @@ function matchSummary(m) {
   if (m.path_prefix) parts.push(`prefix=${m.path_prefix}`);
   if (m.path_regex) parts.push(`regex=${m.path_regex}`);
   if (m.methods?.length) parts.push(m.methods.join('|'));
+  if (m.body) {
+    const b = [];
+    if (m.body.contains) b.push(`contains "${m.body.contains}"`);
+    if (m.body.regex) b.push(`~/${m.body.regex}/`);
+    if (m.body.json) b.push(`${m.body.json.path} = ${m.body.json.equals}`);
+    parts.push(`body ${b.join(' & ') || '(any)'}`);
+  }
   return parts.length ? parts.join(', ') : '(all)';
 }
 
@@ -183,6 +316,9 @@ function openEditModal(id) {
   f['rule-status-code'].value = rule.fault.status_code || '';
   f['rule-fault-body'].value = rule.fault.body || '';
   f['rule-fixed-ms'].value = rule.fault.fixed_ms || '';
+  f['rule-expiry-after-ms'].value = rule.expiry?.after_ms || '';
+  f['rule-expiry-after-faults'].value = rule.expiry?.after_faults || '';
+  f['rule-expiry-action'].value = rule.expiry?.action || 'disable';
   document.getElementById('rule-modal').style.display = 'flex';
   updateYAMLPreview();
 }
@@ -191,22 +327,42 @@ function closeModal() {
   document.getElementById('rule-modal').style.display = 'none';
 }
 
+// setOrDelete sets obj[key] to value, or removes the key when value is empty.
+function setOrDelete(obj, key, value) {
+  if (value === '' || value === undefined || value === null || Number.isNaN(value)) delete obj[key];
+  else obj[key] = value;
+}
+
 async function saveRule() {
   const f = document.getElementById('rule-form');
-  const rule = {
-    id: f['rule-id'].value,
-    enabled: f['rule-enabled'].checked,
-    priority: parseInt(f['rule-priority'].value) || 10,
-    percentage: parseInt(f['rule-percentage'].value) || 100,
-    match: {},
-    fault: { type: f['rule-fault-type'].value },
-  };
-  if (f['rule-path-prefix'].value) rule.match.path_prefix = f['rule-path-prefix'].value;
+  // Start from the stored rule so fields the form does not show (headers, regex,
+  // other fault settings) survive an edit. Read-only fields are dropped.
+  const existing = editingID ? allRules.find(r => r.id === editingID) : null;
+  const rule = existing ? JSON.parse(JSON.stringify(existing)) : {};
+  delete rule.source; delete rule.faults_applied; delete rule.expires_at;
+  rule.id = f['rule-id'].value;
+  rule.enabled = f['rule-enabled'].checked;
+  rule.priority = parseInt(f['rule-priority'].value) || 10;
+  rule.percentage = parseInt(f['rule-percentage'].value) || 100;
+  rule.match = rule.match || {};
+  const faultType = f['rule-fault-type'].value;
+  rule.fault = rule.fault?.type === faultType ? rule.fault : { type: faultType };
+  setOrDelete(rule.match, 'path_prefix', f['rule-path-prefix'].value);
   const methods = f['rule-methods'].value.split(',').map(s => s.trim()).filter(Boolean);
-  if (methods.length) rule.match.methods = methods;
-  if (f['rule-status-code'].value) rule.fault.status_code = parseInt(f['rule-status-code'].value);
-  if (f['rule-fault-body'].value) rule.fault.body = f['rule-fault-body'].value;
-  if (f['rule-fixed-ms'].value) rule.fault.fixed_ms = parseInt(f['rule-fixed-ms'].value);
+  setOrDelete(rule.match, 'methods', methods.length ? methods : '');
+  setOrDelete(rule.fault, 'status_code', parseInt(f['rule-status-code'].value));
+  setOrDelete(rule.fault, 'body', f['rule-fault-body'].value);
+  setOrDelete(rule.fault, 'fixed_ms', parseInt(f['rule-fixed-ms'].value));
+
+  const afterMs = parseInt(f['rule-expiry-after-ms'].value);
+  const afterFaults = parseInt(f['rule-expiry-after-faults'].value);
+  if (afterMs > 0 || afterFaults > 0) {
+    rule.expiry = { action: f['rule-expiry-action'].value };
+    if (afterMs > 0) rule.expiry.after_ms = afterMs;
+    if (afterFaults > 0) rule.expiry.after_faults = afterFaults;
+  } else {
+    delete rule.expiry;
+  }
 
   if (editingID) {
     await api('PUT', `/api/rules/${editingID}`, rule);
@@ -239,7 +395,15 @@ match:
 fault:
   type: ${f['rule-fault-type']?.value || 'error'}
   status_code: ${f['rule-status-code']?.value || 503}`;
-  document.getElementById('yaml-preview').textContent = yaml;
+  const afterMs = f['rule-expiry-after-ms']?.value, afterFaults = f['rule-expiry-after-faults']?.value;
+  let expiry = '';
+  if (afterMs > 0 || afterFaults > 0) {
+    expiry = '\nexpiry:';
+    if (afterMs > 0) expiry += `\n  after_ms: ${afterMs}`;
+    if (afterFaults > 0) expiry += `\n  after_faults: ${afterFaults}`;
+    expiry += `\n  action: ${f['rule-expiry-action'].value}`;
+  }
+  document.getElementById('yaml-preview').textContent = yaml + expiry;
 }
 
 // ===== Traffic page =====
@@ -260,7 +424,11 @@ function renderTraffic() {
     tbody.innerHTML = '<tr><td colspan="7" class="empty">No traffic recorded.</td></tr>';
     return;
   }
-  tbody.innerHTML = trafficData.map((e, i) => `
+  tbody.innerHTML = trafficData.map((e, i) => e.event ? `
+    <tr class="event-row" onclick="expandRow(${i}, this)" style="cursor:pointer">
+      <td>${fmtTime(e.timestamp)}</td>
+      <td colspan="6">${eventText(e)}</td>
+    </tr>` : `
     <tr onclick="expandRow(${i}, this)" style="cursor:pointer">
       <td>${fmtTime(e.timestamp)}</td>
       <td><span class="badge badge-blue">${e.method}</span></td>
@@ -329,4 +497,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   navigate('dashboard');
   loadDashboardCounts();
+  loadScenarios();
+  setInterval(loadScenarios, 5000); // keep the header in sync with API/CLI changes
 });

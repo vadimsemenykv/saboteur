@@ -9,11 +9,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"saboteur/internal/config"
-	"saboteur/internal/control"
-	"saboteur/internal/metrics"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/control"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 func newTestServer(t *testing.T, apiKey string) (*httptest.Server, *rules.Store, *traffic.Log) {
@@ -183,5 +183,36 @@ func TestAPIKeyAuth(t *testing.T) {
 	resp, _ = http.DefaultClient.Do(req)
 	if resp.StatusCode != 200 {
 		t.Errorf("want 200 with correct key, got %d", resp.StatusCode)
+	}
+}
+
+func TestHealth_ReportsVersion(t *testing.T) {
+	cfg := &config.Config{}
+	h := control.NewRouter(cfg, rules.New(), traffic.New(1), traffic.NewBroadcaster(),
+		metrics.New(prometheus.NewRegistry()), control.WithVersion("1.0.3"))
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["status"] != "ok" || body["version"] != "1.0.3" {
+		t.Errorf("unexpected health body: %v", body)
+	}
+}
+
+func TestHealth_DefaultVersionDev(t *testing.T) {
+	srv, _, _ := newTestServer(t, "")
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["version"] != "dev" {
+		t.Errorf("want version dev, got %q", body["version"])
 	}
 }

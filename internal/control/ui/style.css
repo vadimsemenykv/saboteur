@@ -50,7 +50,8 @@ nav {
   box-shadow: var(--shadow);
 }
 
-nav .brand { font-weight: 700; font-size: 16px; color: var(--primary); margin-right: auto; }
+nav .brand { font-weight: 700; font-size: 16px; color: var(--primary); }
+.active-scenarios { margin-right: auto; display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 
 nav a {
   text-decoration: none;
@@ -200,3 +201,6 @@ pre { font-size: 12px; background: var(--bg); padding: 12px; border-radius: 6px;
 .expand-row td { background: var(--bg) !important; }
 .expand-row pre { margin: 4px 0; }
 .empty { text-align: center; padding: 40px; color: var(--text-muted); }
+.expiry { font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.expiry .muted { color: var(--text-muted); }
+.event-row td { color: var(--text-muted); font-style: italic; }

@@ -12,18 +12,30 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
 
-	"saboteur/internal/config"
-	"saboteur/internal/control"
-	"saboteur/internal/metrics"
-	"saboteur/internal/proxy"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/control"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/proxy"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/scenarios"
+	"github.com/vadimsemenykv/saboteur/internal/telemetry"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
+
+// version is set at build time: go build -ldflags "-X main.version=1.0.3".
+var version = "dev"
 
 func main() {
 	configPath := flag.String("config", os.Getenv("CONFIG_PATH"), "path to YAML config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("saboteur", version)
+		return
+	}
 
 	// Load config.
 	cfg, err := config.Load(*configPath)
@@ -55,26 +67,53 @@ func main() {
 	slog.SetDefault(logger)
 
 	// Wire dependencies.
-	store := rules.New()
+	store := rules.New(rules.WithMaxMatchBodyBytes(cfg.Proxy.MaxMatchBodyBytes))
 	tlog := traffic.New(cfg.TrafficLog.MaxEntries)
 	broadcaster := traffic.NewBroadcaster()
 	met := metrics.New(prometheus.DefaultRegisterer)
 
-	// Load config-file rules.
+	// Load config-file rules and scenarios.
 	if err := loadConfigRules(cfg, store); err != nil {
 		slog.Error("failed to load config rules", "err", err)
 		os.Exit(1)
 	}
-	met.SetActiveRules(float64(countEnabled(store)))
+	scenarioStore := scenarios.New(store)
+	scenarioStore.ReplaceConfig(configScenarios(cfg))
+	met.SetActiveRules(float64(store.CountEnabled()))
+
+	// OpenTelemetry tracing: off unless an OTLP endpoint is configured.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { slog.Warn("opentelemetry", "err", err) }))
+	tel, err := telemetry.New(context.Background(), cfg.Telemetry, version, os.Getenv)
+	if err != nil {
+		slog.Error("failed to set up tracing", "err", err)
+		os.Exit(1)
+	}
+	var proxyOpts []proxy.Option
+	if tel != nil {
+		proxyOpts = append(proxyOpts, proxy.WithTracerProvider(tel.TracerProvider))
+		slog.Info("tracing enabled", "protocol", tel.Protocol, "endpoint", tel.Endpoint)
+	}
 
 	// Build servers.
-	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met))
+	proxyHandler := panicRecovery(proxy.New(cfg, store, tlog, broadcaster, met, proxyOpts...))
 	proxySrv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Proxy.Port),
 		Handler: proxyHandler,
 	}
 
-	controlSrv := control.New(cfg, store, tlog, broadcaster, met)
+	controlSrv := control.New(cfg, store, tlog, broadcaster, met,
+		control.WithVersion(version), control.WithScenarios(scenarioStore))
+
+	// Background tasks: upstream TCP health check and rule expiry ticker.
+	bgCtx, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
+	interval := time.Duration(cfg.Proxy.HealthCheckIntervalMs) * time.Millisecond
+	if err := proxy.StartHealthCheck(bgCtx, cfg.Proxy.UpstreamURL, interval, met); err != nil {
+		slog.Error("failed to start upstream health check", "err", err)
+		os.Exit(1)
+	}
+	store.SetExpiryHook(proxy.ExpiryRecorder(store, tlog, broadcaster, met))
+	go store.RunExpiry(bgCtx, time.Second)
 
 	// Signal handling.
 	sigCh := make(chan os.Signal, 1)
@@ -82,7 +121,7 @@ func main() {
 
 	// Start proxy server.
 	go func() {
-		slog.Info("proxy listening", "addr", proxySrv.Addr, "upstream", cfg.Proxy.UpstreamURL)
+		slog.Info("proxy listening", "addr", proxySrv.Addr, "upstream", cfg.Proxy.UpstreamURL, "version", version)
 		if err := proxySrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("proxy server error", "err", err)
 			os.Exit(1)
@@ -111,24 +150,24 @@ func main() {
 				slog.Error("config reload failed", "err", err)
 				continue
 			}
-			newRules := make([]rules.Rule, 0, len(newCfg.Rules))
-			for _, rc := range newCfg.Rules {
-				newRules = append(newRules, rules.Rule{
-					ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
-					Description: rc.Description, Source: rules.SourceConfig,
-					Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
-				})
-			}
+			newRules := configRules(newCfg)
 			store.ReplaceConfigRules(newRules)
-			met.SetActiveRules(float64(countEnabled(store)))
-			slog.Info("config reloaded", "rules", len(newRules))
+			scenarioStore.ReplaceConfig(configScenarios(newCfg))
+			met.SetActiveRules(float64(store.CountEnabled()))
+			slog.Info("config reloaded", "rules", len(newRules), "scenarios", len(newCfg.Scenarios))
 
 		default: // SIGTERM or SIGINT
 			slog.Info("shutdown signal received", "signal", sig)
+			stopBackground()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			proxySrv.Shutdown(ctx)   //nolint:errcheck
 			controlSrv.Shutdown(ctx) //nolint:errcheck
+			if tel != nil {
+				if err := tel.TracerProvider.Shutdown(ctx); err != nil { // flush spans
+					slog.Warn("tracing shutdown", "err", err)
+				}
+			}
 			slog.Info("shutdown complete")
 			return
 		}
@@ -137,26 +176,31 @@ func main() {
 
 // loadConfigRules converts config.RuleConfig slice to rules.Rule and loads them.
 func loadConfigRules(cfg *config.Config, store *rules.Store) error {
+	store.ReplaceConfigRules(configRules(cfg))
+	return nil
+}
+
+// configScenarios converts the scenarios of a loaded config.
+func configScenarios(cfg *config.Config) []scenarios.Scenario {
+	out := make([]scenarios.Scenario, 0, len(cfg.Scenarios))
+	for _, sc := range cfg.Scenarios {
+		out = append(out, scenarios.Scenario{ID: sc.ID, Description: sc.Description, Rules: sc.Rules})
+	}
+	return out
+}
+
+// configRules converts the rules of a loaded config into store rules.
+func configRules(cfg *config.Config) []rules.Rule {
 	rs := make([]rules.Rule, 0, len(cfg.Rules))
 	for _, rc := range cfg.Rules {
 		rs = append(rs, rules.Rule{
 			ID: rc.ID, Enabled: rc.Enabled, Priority: rc.Priority,
 			Description: rc.Description, Source: rules.SourceConfig,
 			Match: rc.Match, Percentage: rc.Percentage, Fault: rc.Fault,
+			Expiry: rc.Expiry, Activation: rc.Activation,
 		})
 	}
-	store.ReplaceConfigRules(rs)
-	return nil
-}
-
-func countEnabled(store *rules.Store) int {
-	n := 0
-	for _, r := range store.List() {
-		if r.Enabled {
-			n++
-		}
-	}
-	return n
+	return rs
 }
 
 // panicRecovery wraps h to recover from panics, return 502, and log the error.

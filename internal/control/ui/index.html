@@ -10,6 +10,7 @@
 <div id="app">
   <nav>
     <span class="brand">⚡ Saboteur</span>
+    <span id="active-scenarios" class="active-scenarios" title="Active scenarios"></span>
     <a href="#" data-page="dashboard" class="active">Dashboard</a>
     <a href="#" data-page="rules">Rules</a>
     <a href="#" data-page="traffic">Traffic</a>
@@ -66,14 +67,31 @@
           <button class="btn btn-primary" onclick="openAddModal()">+ Add Rule</button>
         </div>
       </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="section-header">
+          <h2>Scenarios</h2>
+          <span style="font-size:12px;color:var(--text-muted)">Activate turns on all rules of a scenario · Exclusive also turns off every other rule</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>ID</th><th>Active</th><th>Rules</th><th>Description</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="scenarios-tbody">
+              <tr><td colspan="5" class="empty">No scenarios.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <div class="table-wrap">
           <table>
             <thead><tr>
-              <th>ID</th><th>Enabled</th><th>Match</th><th>Fault</th><th>%</th><th>Actions</th>
+              <th>ID</th><th>Enabled</th><th>Match</th><th>Fault</th><th>%</th><th>Expiry</th><th>Actions</th>
             </tr></thead>
             <tbody id="rules-tbody">
-              <tr><td colspan="6" class="empty">Loading…</td></tr>
+              <tr><td colspan="7" class="empty">Loading…</td></tr>
             </tbody>
           </table>
         </div>
@@ -180,6 +198,25 @@
       <div class="form-group">
         <label>Fixed latency ms (latency fault)</label>
         <input name="rule-fixed-ms" type="number" placeholder="200">
+      </div>
+
+      <h3 style="margin:12px 0 8px;font-size:14px;color:var(--text-muted)">Expiry (optional)</h3>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+        <div class="form-group">
+          <label>After ms</label>
+          <input name="rule-expiry-after-ms" type="number" min="0" placeholder="300000" oninput="updateYAMLPreview()">
+        </div>
+        <div class="form-group">
+          <label>After faults</label>
+          <input name="rule-expiry-after-faults" type="number" min="0" placeholder="200" oninput="updateYAMLPreview()">
+        </div>
+        <div class="form-group">
+          <label>Action</label>
+          <select name="rule-expiry-action" oninput="updateYAMLPreview()">
+            <option value="disable">disable</option>
+            <option value="delete">delete</option>
+          </select>
+        </div>
       </div>
 
       <h3 style="margin:12px 0 8px;font-size:14px;color:var(--text-muted)">YAML Preview</h3>

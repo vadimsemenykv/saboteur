@@ -4,8 +4,10 @@
 proxy:
   port: 8080                              # PROXY_PORT
   upstream_url: "http://my-service:3000" # UPSTREAM_URL (required)
-  timeout_ms: 30000
-  max_idle_conns: 100
+  timeout_ms: 30000                      # max wait for upstream response headers; timeout -> 504
+  max_idle_conns: 100                     # idle keep-alive connections to upstream
+  health_check_interval_ms: 10000         # background TCP check of upstream; 0 disables
+  max_match_body_bytes: 65536             # body read limit for match.body rules
 
 control:
   port: 8081                # CONTROL_PORT
@@ -14,6 +16,12 @@ control:
 
 traffic_log:
   max_entries: 1000         # TRAFFIC_LOG_SIZE
+
+# OpenTelemetry tracing is off unless an OTLP endpoint is set here or in
+# OTEL_EXPORTER_OTLP_ENDPOINT (the environment wins). OTEL_EXPORTER_OTLP_PROTOCOL
+# picks grpc or http/protobuf (default).
+# telemetry:
+#   otlp_endpoint: "http://otel-collector:4318"
 
 # log_level: info           # debug | info | warn | error  (LOG_LEVEL)
 # log_format: json          # json | text                   (LOG_FORMAT)
@@ -45,3 +53,60 @@ rules:
       body: '{"error":"service temporarily unavailable"}'
       headers:
         Retry-After: "30"
+
+  - id: "example-expiring"
+    enabled: false
+    priority: 40
+    description: "503 on /api/checkout; turns itself off after 5 minutes or 200 faults"
+    match:
+      path: "/api/checkout"
+    percentage: 100
+    fault:
+      type: error
+      status_code: 503
+    expiry:
+      after_ms: 300000      # 5 minutes after creation or enabling
+      after_faults: 200     # or after 200 applied faults
+      action: disable       # disable | delete
+
+  - id: "example-card-payments"
+    enabled: false
+    priority: 30
+    description: "503 only for card payments (matches on the JSON body)"
+    match:
+      path: "/api/payment"
+      methods: [POST]
+      body:
+        json:
+          path: "$.payment.method"
+          equals: "card"
+    percentage: 100
+    fault:
+      type: error
+      status_code: 503
+
+  - id: "example-degradation"
+    enabled: false
+    priority: 60
+    description: "Catalog degrades: clean for 50 requests, then 0 -> 50% over a minute"
+    match:
+      path_prefix: "/api/catalog"
+    fault:
+      type: body_corrupt
+      mode: truncate
+      truncate_bytes: 64
+      compressed: decoded   # raw | decoded (gunzip, corrupt, gzip again)
+    activation:
+      after_matches: 50
+      ramp:
+        from_percentage: 0
+        to_percentage: 50
+        over_ms: 60000      # percentage is ignored while a ramp is set
+
+# Scenarios switch several rules on or off together:
+#   saboteur-cli scenarios activate checkout-outage [--exclusive]
+# They must reference rules defined in this file.
+scenarios:
+  - id: "checkout-outage"
+    description: "Card payments fail and checkout expires on its own"
+    rules: ["example-card-payments", "example-expiring"]

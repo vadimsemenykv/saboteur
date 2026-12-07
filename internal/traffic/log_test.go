@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 func entry(id, path string, fault bool) traffic.Entry {

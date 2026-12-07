@@ -2,16 +2,18 @@ package control
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"saboteur/internal/config"
-	"saboteur/internal/metrics"
-	"saboteur/internal/rules"
-	"saboteur/internal/traffic"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/scenarios"
+	"github.com/vadimsemenykv/saboteur/internal/traffic"
 )
 
 // NewRouter builds and returns the chi router for the control server.
@@ -22,8 +24,13 @@ func NewRouter(
 	tlog *traffic.Log,
 	broadcaster *traffic.Broadcaster,
 	met *metrics.Metrics,
+	opts ...Option,
 ) http.Handler {
-	return newRouter(cfg, store, tlog, broadcaster, met)
+	o := buildOptions(opts)
+	if o.scenarios == nil {
+		o.scenarios = scenarios.New(store)
+	}
+	return newRouter(cfg, store, tlog, broadcaster, met, o)
 }
 
 func newRouter(
@@ -32,11 +39,12 @@ func newRouter(
 	tlog *traffic.Log,
 	broadcaster *traffic.Broadcaster,
 	met *metrics.Metrics,
+	o options,
 ) http.Handler {
 	r := chi.NewRouter()
 
 	// Public endpoints — no auth.
-	r.Get("/health", handleHealth)
+	r.Get("/health", handleHealth(o.version))
 	r.Handle("/metrics", promhttp.Handler())
 
 	// Auth-gated routes.
@@ -47,12 +55,21 @@ func newRouter(
 	}
 
 	r.Get("/api/rules", auth(listRules(store)))
-	r.Post("/api/rules", auth(createRule(store)))
-	r.Post("/api/rules/reset", auth(resetRules(store)))
+	r.Post("/api/rules", auth(createRule(store, met)))
+	r.Post("/api/rules/reset", auth(resetRules(store, met)))
 	r.Get("/api/rules/{id}", auth(getRule(store)))
-	r.Put("/api/rules/{id}", auth(replaceRule(store)))
-	r.Patch("/api/rules/{id}", auth(patchRule(store)))
-	r.Delete("/api/rules/{id}", auth(deleteRule(store)))
+	r.Put("/api/rules/{id}", auth(replaceRule(store, met)))
+	r.Patch("/api/rules/{id}", auth(patchRule(store, met)))
+	r.Delete("/api/rules/{id}", auth(deleteRule(store, met)))
+
+	sc := o.scenarios
+	r.Get("/api/scenarios", auth(listScenarios(sc)))
+	r.Post("/api/scenarios", auth(createScenario(sc)))
+	r.Get("/api/scenarios/{id}", auth(getScenario(sc)))
+	r.Put("/api/scenarios/{id}", auth(replaceScenario(sc)))
+	r.Delete("/api/scenarios/{id}", auth(deleteScenario(sc)))
+	r.Post("/api/scenarios/{id}/activate", auth(activateScenario(sc, store, met)))
+	r.Post("/api/scenarios/{id}/deactivate", auth(deactivateScenario(sc, store, met)))
 
 	r.Get("/api/traffic", auth(listTraffic(tlog)))
 	r.Delete("/api/traffic", auth(clearTraffic(tlog)))
@@ -78,10 +95,43 @@ func decodeJSON(r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// validateRule checks the parts of a rule that can be invalid at creation: body regex,
+// JSON path and expiry settings.
+func validateRule(rule rules.Rule) error {
+	if err := rule.Match.Validate(); err != nil {
+		return err
+	}
+	if err := rule.Activation.Validate(); err != nil {
+		return err
+	}
+	if err := config.ValidateFault(rule.Fault); err != nil {
+		return err
+	}
+	return rule.Expiry.Validate()
+}
+
+// writeStoredRule responds with the rule as stored, including read-only runtime fields
+// (faults_applied, expires_at). Falls back to the given rule if it is already gone.
+func writeStoredRule(w http.ResponseWriter, store *rules.Store, rule rules.Rule, status int) {
+	if stored, ok := store.Get(rule.ID); ok {
+		rule = stored
+	}
+	writeJSON(w, status, rule)
+}
+
+// syncActiveRules recomputes the fault_proxy_rules_active gauge after a rule change.
+func syncActiveRules(store *rules.Store, met *metrics.Metrics) {
+	if met != nil {
+		met.SetActiveRules(float64(store.CountEnabled()))
+	}
+}
+
 // --- /health ---
 
-func handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+func handleHealth(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
+	}
 }
 
 // --- /api/rules ---
@@ -92,10 +142,14 @@ func listRules(store *rules.Store) http.HandlerFunc {
 	}
 }
 
-func createRule(store *rules.Store) http.HandlerFunc {
+func createRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var rule rules.Rule
 		if err := decodeJSON(r, &rule); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := validateRule(rule); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -104,7 +158,8 @@ func createRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusCreated, rule)
+		syncActiveRules(store, met)
+		writeStoredRule(w, store, rule, http.StatusCreated)
 	}
 }
 
@@ -120,11 +175,15 @@ func getRule(store *rules.Store) http.HandlerFunc {
 	}
 }
 
-func replaceRule(store *rules.Store) http.HandlerFunc {
+func replaceRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		var rule rules.Rule
 		if err := decodeJSON(r, &rule); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := validateRule(rule); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -133,11 +192,12 @@ func replaceRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, rule)
+		syncActiveRules(store, met)
+		writeStoredRule(w, store, rule, http.StatusOK)
 	}
 }
 
-func patchRule(store *rules.Store) http.HandlerFunc {
+func patchRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		existing, ok := store.Get(id)
@@ -169,24 +229,27 @@ func patchRule(store *rules.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, existing)
+		syncActiveRules(store, met)
+		writeStoredRule(w, store, existing, http.StatusOK)
 	}
 }
 
-func deleteRule(store *rules.Store) http.HandlerFunc {
+func deleteRule(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		if err := store.Delete(id); err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		syncActiveRules(store, met)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func resetRules(store *rules.Store) http.HandlerFunc {
+func resetRules(store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		store.Reset()
+		syncActiveRules(store, met)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 	}
 }
@@ -259,5 +322,115 @@ func sseHandler(broadcaster *traffic.Broadcaster) http.HandlerFunc {
 				flusher.Flush()
 			}
 		}
+	}
+}
+
+// --- /api/scenarios ---
+
+// scenarioError maps scenario store errors to HTTP statuses.
+func scenarioError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	var ve *scenarios.ValidationError
+	switch {
+	case errors.As(err, &ve):
+		status = http.StatusBadRequest
+	case errors.Is(err, scenarios.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, scenarios.ErrExists):
+		status = http.StatusConflict
+	}
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func listScenarios(sc *scenarios.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, sc.List())
+	}
+}
+
+func createScenario(sc *scenarios.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in scenarios.Scenario
+		if err := decodeJSON(r, &in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		out, err := sc.Add(in)
+		if err != nil {
+			scenarioError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, out)
+	}
+}
+
+func getScenario(sc *scenarios.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, ok := sc.Get(chi.URLParam(r, "id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+func replaceScenario(sc *scenarios.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in scenarios.Scenario
+		if err := decodeJSON(r, &in); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		in.ID = chi.URLParam(r, "id")
+		out, err := sc.Replace(in)
+		if err != nil {
+			scenarioError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+func deleteScenario(sc *scenarios.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := sc.Delete(chi.URLParam(r, "id")); err != nil {
+			scenarioError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func activateScenario(sc *scenarios.Store, store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		exclusive := false
+		if v := r.URL.Query().Get("exclusive"); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "exclusive must be true or false"})
+				return
+			}
+			exclusive = b
+		}
+		out, err := sc.Activate(chi.URLParam(r, "id"), exclusive)
+		if err != nil {
+			scenarioError(w, err)
+			return
+		}
+		syncActiveRules(store, met)
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+func deactivateScenario(sc *scenarios.Store, store *rules.Store, met *metrics.Metrics) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, err := sc.Deactivate(chi.URLParam(r, "id"))
+		if err != nil {
+			scenarioError(w, err)
+			return
+		}
+		syncActiveRules(store, met)
+		writeJSON(w, http.StatusOK, out)
 	}
 }

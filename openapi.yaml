@@ -2,7 +2,7 @@ openapi: "3.0.3"
 info:
   title: Saboteur Control API
   description: RESTful API for managing fault injection rules, querying traffic logs, and inspecting system state.
-  version: "1.0.0"
+  version: "1.6.0"
 
 servers:
   - url: http://localhost:8081
@@ -12,6 +12,26 @@ security:
   - ApiKeyAuth: []
 
 components:
+  responses:
+    Unauthorized:
+      description: Missing or invalid X-API-Key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: Invalid request body
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
   securitySchemes:
     ApiKeyAuth:
       type: apiKey
@@ -46,6 +66,43 @@ components:
           additionalProperties:
             type: string
           description: Query parameters that must all match.
+        body:
+          $ref: '#/components/schemas/BodyMatch'
+
+    BodyMatch:
+      type: object
+      description: >
+        Request body conditions; all set conditions must hold. The body is read only for
+        rules with body, after the path, method, header and query checks, up to
+        proxy.max_match_body_bytes (default 64 KiB); larger bodies do not match. gzip
+        request bodies are decoded for matching; the upstream receives the original bytes.
+      properties:
+        contains:
+          type: string
+          description: Substring of the body (any Content-Type).
+        regex:
+          type: string
+          description: RE2 regex on the body. An invalid regex is rejected with 400.
+        json:
+          $ref: '#/components/schemas/JSONMatch'
+
+    JSONMatch:
+      type: object
+      required: [path, equals]
+      description: >
+        Compares one scalar of a JSON body (Content-Type application/json, application/*+json
+        or none). Invalid JSON or a missing path means no match.
+      properties:
+        path:
+          type: string
+          example: "$.items[0].id"
+          description: "Subset of JSONPath: $.a.b and $.items[0].id, no filters or wildcards."
+        equals:
+          description: Compared as a string; numbers, booleans and null are accepted and kept as text.
+          oneOf:
+            - type: string
+            - type: number
+            - type: boolean
 
     FaultConfig:
       type: object
@@ -94,9 +151,74 @@ components:
         truncate_bytes:
           type: integer
           description: Number of bytes to keep (truncate mode).
+        compressed:
+          type: string
+          enum: [raw, decoded]
+          default: raw
+          description: >
+            body_corrupt on gzip responses. raw corrupts the bytes as sent; decoded gunzips,
+            corrupts and gzips again. Content-Length always matches the new body.
         bytes_per_second:
           type: integer
           description: Throttle rate in bytes per second.
+
+    ExpiryConfig:
+      type: object
+      description: >
+        Optional self-expiry. Both triggers are optional; whichever comes first fires.
+        The timer and the counter start when the rule is created and restart every time
+        it is enabled (enabled false -> true).
+      properties:
+        after_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expire this many milliseconds after creation or enabling. 0 = off.
+        after_faults:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Expire after the fault was applied this many times (counted after the percentage check). 0 = off.
+        action:
+          type: string
+          enum: [disable, delete]
+          default: disable
+          description: disable keeps the rule but turns it off; delete removes it.
+
+    ActivationConfig:
+      type: object
+      description: >
+        Gradual degradation. The state restarts when the rule is enabled and on every PUT
+        or PATCH.
+      properties:
+        after_matches:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The first N requests matching the rule pass clean (counted before the percentage check).
+        ramp:
+          $ref: '#/components/schemas/RampConfig'
+
+    RampConfig:
+      type: object
+      description: >
+        Grows the percentage linearly from from_percentage to to_percentage over over_ms,
+        then holds to_percentage. Starts after after_matches, or right away. While set,
+        the rule's percentage is ignored.
+      required: [from_percentage, to_percentage, over_ms]
+      properties:
+        from_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        to_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        over_ms:
+          type: integer
+          format: int64
+          minimum: 0
 
     Rule:
       type: object
@@ -123,6 +245,26 @@ components:
           maximum: 100
         fault:
           $ref: '#/components/schemas/FaultConfig'
+        expiry:
+          $ref: '#/components/schemas/ExpiryConfig'
+        activation:
+          $ref: '#/components/schemas/ActivationConfig'
+        effective_percentage:
+          type: number
+          readOnly: true
+          description: >
+            Percentage applied right now: 0 during after_matches, the ramp value while a
+            ramp is set, otherwise percentage.
+        faults_applied:
+          type: integer
+          format: int64
+          readOnly: true
+          description: Requests the fault was applied to since the rule was created or last enabled.
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: RFC 3339 time when the rule expires by expiry.after_ms. Present only for enabled rules with after_ms.
 
     FaultDetail:
       type: object
@@ -168,13 +310,123 @@ components:
         upstream_latency_ms:
           type: integer
           nullable: true
+          description: Time spent on the upstream; injected response latency is not included.
         bytes_sent:
           type: integer
+        event:
+          type: string
+          enum: [rule_expired]
+          description: >
+            Absent for proxied requests. Set for event entries, which carry only
+            id, timestamp, event, rule_id and reason.
+        rule_id:
+          type: string
+          description: Rule the event is about (event entries only).
+        reason:
+          type: string
+          enum: [time, faults]
+          description: Why the rule expired (rule_expired only).
 
     Error:
       type: object
       properties:
         error:
+          type: string
+
+    Scenario:
+      type: object
+      required: [id, rules]
+      description: A named set of rules that are switched on and off together. A rule can be in several scenarios.
+      properties:
+        id:
+          type: string
+        description:
+          type: string
+        rules:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Rule IDs. Every rule must exist when the scenario is created or replaced (400 otherwise).
+        source:
+          type: string
+          enum: [config, runtime]
+          readOnly: true
+        active:
+          type: boolean
+          readOnly: true
+          description: True when every rule of the scenario exists and is enabled.
+        missing_rules:
+          type: array
+          items:
+            type: string
+          readOnly: true
+          description: Referenced rules that were deleted after the scenario was created.
+
+    Config:
+      type: object
+      description: Effective configuration (config file + environment overrides).
+      properties:
+        proxy:
+          type: object
+          properties:
+            port:
+              type: integer
+            upstream_url:
+              type: string
+            timeout_ms:
+              type: integer
+              description: Max wait for upstream response headers; timeout returns 504. 0 disables.
+            max_idle_conns:
+              type: integer
+              description: Max idle upstream connections (total and per host).
+            health_check_interval_ms:
+              type: integer
+              description: Background TCP check interval for the upstream. 0 disables.
+            max_match_body_bytes:
+              type: integer
+              format: int64
+              description: Body read limit for match.body rules (default 65536).
+        control:
+          type: object
+          properties:
+            port:
+              type: integer
+            bind:
+              type: string
+            api_key:
+              type: string
+        traffic_log:
+          type: object
+          properties:
+            max_entries:
+              type: integer
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+        telemetry:
+          type: object
+          properties:
+            otlp_endpoint:
+              type: string
+              description: OTLP collector base URL; tracing is off when empty (and no OTEL_EXPORTER_OTLP_ENDPOINT).
+        scenarios:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              description:
+                type: string
+              rules:
+                type: array
+                items:
+                  type: string
+        log_level:
+          type: string
+        log_format:
           type: string
 
 paths:
@@ -193,6 +445,10 @@ paths:
                   status:
                     type: string
                     example: ok
+                  version:
+                    type: string
+                    description: Build version (`dev` for builds without -ldflags).
+                    example: 1.0.3
 
   /metrics:
     get:
@@ -208,6 +464,10 @@ paths:
       responses:
         "200":
           description: Current configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
         "401":
           $ref: '#/components/responses/Unauthorized'
 
@@ -307,6 +567,9 @@ paths:
 
     patch:
       summary: Partially update a rule (enabled, priority, percentage)
+      description: >
+        Setting enabled from false to true restarts the expiry timer and the faults_applied
+        counter. Any PATCH restarts the activation state (after_matches, ramp).
       requestBody:
         required: true
         content:
@@ -339,6 +602,151 @@ paths:
       responses:
         "204":
           description: Deleted
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios:
+    get:
+      summary: List scenarios
+      responses:
+        "200":
+          description: Scenarios sorted by ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Scenario'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      summary: Create a scenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Scenario'
+      responses:
+        "201":
+          description: Scenario created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "409":
+          description: Scenario ID already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/scenarios/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get a scenario
+      responses:
+        "200":
+          description: Scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+    put:
+      summary: Replace a scenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Scenario'
+      responses:
+        "200":
+          description: Updated scenario
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+    delete:
+      summary: Delete a scenario (its rules are not touched)
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios/{id}/activate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: exclusive
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Also disable every rule that is not in the scenario.
+    post:
+      summary: Enable the scenario's rules
+      description: >
+        Enables every rule of the scenario (restarting the expiry timer of rules that were
+        disabled). Other rules are not touched unless exclusive=true.
+      responses:
+        "200":
+          description: Scenario after activation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/scenarios/{id}/deactivate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Disable the scenario's rules (other rules are not touched)
+      responses:
+        "200":
+          description: Scenario after deactivation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "404":
@@ -390,24 +798,3 @@ paths:
       responses:
         "200":
           description: SSE stream (text/event-stream)
-
-  components:
-    responses:
-      Unauthorized:
-        description: Missing or invalid X-API-Key
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'
-      BadRequest:
-        description: Invalid request body
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'
-      NotFound:
-        description: Resource not found
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Error'

@@ -5,7 +5,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	"saboteur/internal/metrics"
+	"github.com/vadimsemenykv/saboteur/internal/metrics"
 )
 
 func counterValue(t *testing.T, cv *prometheus.CounterVec, labels ...string) float64 {
@@ -68,5 +68,18 @@ func TestSetUpstreamHealth(t *testing.T) {
 	m.SetUpstreamHealth(false)
 	if v := gaugeValue(t, m.UpstreamHealthy); v != 0 {
 		t.Errorf("want 0, got %v", v)
+	}
+}
+
+func TestRecordRuleExpired(t *testing.T) {
+	m := metrics.New(prometheus.NewRegistry())
+	m.RecordRuleExpired("time")
+	m.RecordRuleExpired("faults")
+	m.RecordRuleExpired("faults")
+	if v := counterValue(t, m.RulesExpired, "time"); v != 1 {
+		t.Errorf("time: want 1, got %v", v)
+	}
+	if v := counterValue(t, m.RulesExpired, "faults"); v != 2 {
+		t.Errorf("faults: want 2, got %v", v)
 	}
 }

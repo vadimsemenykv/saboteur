@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"testing"
 
-	"saboteur/internal/config"
-	"saboteur/internal/rules"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/rules"
 )
 
 func newReq(method, rawURL string, headers map[string]string) *http.Request {

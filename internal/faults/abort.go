@@ -3,7 +3,7 @@ package faults
 import (
 	"net/http"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // ApplyAbort drops the connection after sending cfg.AfterBytes bytes.

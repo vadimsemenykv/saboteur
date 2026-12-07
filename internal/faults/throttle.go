@@ -5,8 +5,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/vadimsemenykv/saboteur/internal/config"
 	"golang.org/x/time/rate"
-	"saboteur/internal/config"
 )
 
 // throttledReader wraps an io.Reader and rate-limits reads.
