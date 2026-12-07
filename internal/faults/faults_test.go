@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"saboteur/internal/config"
-	"saboteur/internal/faults"
+	"github.com/vadimsemenykv/saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/faults"
 )
 
 // --- Latency ---

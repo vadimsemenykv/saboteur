@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"time"
 
-	"saboteur/internal/config"
+	"github.com/vadimsemenykv/saboteur/internal/config"
 )
 
 // ApplyLatency sleeps for the duration specified by cfg.

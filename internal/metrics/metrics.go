@@ -13,6 +13,7 @@ type Metrics struct {
 	UpstreamDuration prometheus.Summary
 	ActiveRules      prometheus.Gauge
 	UpstreamHealthy  prometheus.Gauge
+	RulesExpired     *prometheus.CounterVec
 }
 
 // New registers and returns all proxy metrics using the given registerer.
@@ -51,7 +52,17 @@ func New(reg prometheus.Registerer) *Metrics {
 			Name: "fault_proxy_upstream_healthy",
 			Help: "1 if upstream is reachable, 0 otherwise.",
 		}),
+
+		RulesExpired: factory.NewCounterVec(prometheus.CounterOpts{
+			Name: "fault_proxy_rules_expired_total",
+			Help: "Rules that expired, by reason (time or faults).",
+		}, []string{"reason"}),
 	}
+}
+
+// RecordRuleExpired increments the expired rules counter for the given reason.
+func (m *Metrics) RecordRuleExpired(reason string) {
+	m.RulesExpired.WithLabelValues(reason).Inc()
 }
 
 // RecordRequest increments the requests counter.
