@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-09
+
+### Fixed
+
+- Web UI: the dashboard no longer throws `TypeError: ... .filter is not a function` when the API key has not been entered yet; failed API calls return `null` instead of the error body.
+- Web UI: the active rules count and upstream health now load as soon as the dashboard feed starts, not only after a rule expires.
+
 ## [1.6.0] - 2026-11-05
 
 ### Added
@@ -110,7 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fault_proxy_upstream_healthy` was always `0`. It is now `1` after any upstream HTTP response and `0` after a transport error.
 - `fault_proxy_rules_active` was only updated at startup and on SIGHUP. It is now recomputed after every create, replace, patch, delete and reset through the API.
 
-[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/vadimsemenykv/saboteur/compare/v1.6.1...HEAD
+[1.6.1]: https://github.com/vadimsemenykv/saboteur/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/vadimsemenykv/saboteur/compare/v1.3.0...v1.4.0
