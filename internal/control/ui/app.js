@@ -28,6 +28,7 @@ async function api(method, path, body) {
   if (body !== undefined) opts.body = JSON.stringify(body);
   const r = await fetch(path, opts);
   if (r.status === 204) return null;
+  if (!r.ok) return null;
   return r.json();
 }
 
@@ -40,7 +41,9 @@ async function startSSE() {
   if (sseSource) return;
 
   // Seed counters and feed from historical data before SSE starts.
-  const history = await api('GET', '/api/traffic?limit=200') || [];
+  const historyRaw = await api('GET', '/api/traffic?limit=200');
+  if (!historyRaw) return; // no key yet — allow retry on next dashboard visit
+  const history = Array.isArray(historyRaw) ? historyRaw : [];
   const requests = history.filter(e => !e.event);
   totalReqs = requests.length;
   totalFaults = requests.filter(e => e.fault_applied).length;
@@ -53,6 +56,7 @@ async function startSSE() {
   recentFeed.push(...recent);
   renderFeed();
 
+  loadDashboardCounts();
   sseSource = new EventSource('/api/traffic/stream');
   sseSource.onmessage = (e) => {
     const entry = JSON.parse(e.data);
@@ -379,7 +383,8 @@ async function testMatch() {
   if (!testPath) return;
   const rule = { match: {} };
   if (f['rule-path-prefix'].value) rule.match.path_prefix = f['rule-path-prefix'].value;
-  const rules = await api('GET', '/api/rules') || [];
+  const rulesRaw = await api('GET', '/api/rules');
+  const rules = Array.isArray(rulesRaw) ? rulesRaw : [];
   const matched = rules.find(r => testPath.startsWith(r.match?.path_prefix || ''));
   alert(matched ? `Would match rule: ${matched.id}` : 'No match');
 }
