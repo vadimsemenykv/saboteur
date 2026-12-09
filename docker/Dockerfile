@@ -1,5 +1,10 @@
 # ===== Build stage =====
-FROM golang:1.26-alpine AS build
+# Always run the build on the host platform (native speed); cross-compile for the target.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG VERSION=dev
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -8,11 +13,10 @@ RUN go mod download
 COPY . .
 
 # Version baked into the binaries (saboteur --version, GET /health, saboteur-cli version).
-ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /saboteur ./cmd/saboteur
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /saboteur-cli ./cmd/saboteur-cli
 
