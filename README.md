@@ -1,8 +1,9 @@
 # Saboteur — HTTP Fault Injection Proxy
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Docker Pulls](https://img.shields.io/docker/pulls/vadymsemeniuk/saboteur)](https://hub.docker.com/r/vadymsemeniuk/saboteur)
+[![Docker Pulls](https://img.shields.io/docker/pulls/vadymsemeniuk/saboteur?logo=docker)](https://hub.docker.com/r/vadymsemeniuk/saboteur)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/vadimsemenykv/saboteur)](go.mod)
+[![Version](https://img.shields.io/github/v/release/vadimsemenykv/saboteur)](https://github.com/vadimsemenykv/saboteur/releases)
 
 A lightweight HTTP-layer fault injection proxy. Intercepts traffic and injects configurable faults based on rules — useful for testing service resilience in development and CI/CD.
 
